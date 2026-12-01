@@ -361,8 +361,8 @@ button.cday:disabled { cursor: default; }
 #pCal { display: flex; flex-direction: column; gap: 8px; }
 
 /* Up candles are white (John, Dec 2 2026). Light theme keeps a dark outline so they stay visible. */
-:root { --candle-up: #ffffff; --candle-up-edge: #3a4252; }
-:root[data-theme="dark"] { --candle-up: #f2f4f7; --candle-up-edge: #f2f4f7; --vol-up: rgba(242,244,247,.22); }
+:root { --candle-up: #ffffff; --candle-up-edge: #3a4252; --struct-up: #3a4252; }
+:root[data-theme="dark"] { --candle-up: #f2f4f7; --candle-up-edge: #f2f4f7; --struct-up: #f2f4f7; --vol-up: rgba(242,244,247,.22); }
 
 /* Long/short position tool: target zone white, stop zone red (John, Dec 2 2026). */
 :root { --pos-target: #5b6475; --pos-target-alpha: .14; }
@@ -449,7 +449,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 46 (Dec 2, 2026)</span>
+        <span id="appVer">App version 47 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -858,7 +858,7 @@ registerStrategy({
     const ms = ctx.paramsOf('setup').minScore, need = !ms || ms === 'off' ? 0 : +ms;
     const segments = [];
     for (const e of s.events) {
-      let text = e.type, color = e.dir > 0 ? '--up' : '--down';
+      let text = e.type, color = e.dir > 0 ? '--struct-up' : '--down'; // bullish breaks match the white up candles (John)
       if (e.type === 'ChoCH') {
         const sc = scorer(e).score;
         if (p.strictChoch && sc < need) { if (!p.showWeak) continue; text = `break ${sc}/6`; color = '--muted'; }
