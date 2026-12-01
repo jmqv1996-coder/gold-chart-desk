@@ -440,7 +440,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 43 (Dec 2, 2026)</span>
+        <span id="appVer">App version 44 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -836,7 +836,7 @@ function makeChochScorer(c, s, sp, ctx, tfs) {
 }
 
 registerStrategy({
-  id: 'structure', name: 'Market structure', tag: 'BOS / ChoCH', enabledByDefault: false,
+  id: 'structure', name: 'Market structure', tag: 'BOS / ChoCH', enabledByDefault: true, // John 2026-12-02: chart shows structure only
   params: { swing: 5, breakOn: 'close', chochMode: 'any swing', swingLabels: true, strictChoch: true, showWeak: true },
   choices: { breakOn: ['close', 'wick'], chochMode: ['any swing', 'protected'] },
   paramLabels: { swing: 'swing length', breakOn: 'break on', chochMode: 'ChoCH level', swingLabels: 'HH/HL/LH/LL', strictChoch: 'ChoCH needs min score', showWeak: 'show weaker breaks' },
@@ -878,7 +878,7 @@ registerStrategy({
 //  - Open trades run until stop or target; a break the other way cancels unfilled retest orders only.
 //  - If one candle touches both stop and target, it counts as a loss.
 registerStrategy({
-  id: 'setup', name: 'Your rules', tag: 'ChoCH + 1st BOS', enabledByDefault: true, backtest: true,
+  id: 'setup', name: 'Your rules', tag: 'ChoCH + 1st BOS', enabledByDefault: false, // Buy/Sell arrows off by default (John 2026-12-02); switch on in Strategies backtest: true,
   params: { trigger: 'ChoCH + 1st BOS', trend: 'with EMA 200', emaGap: '1 ATR', showLevels: false, entry: 'break close', stop: 'swing', minScore: 'off', bosStop: 'same', confirm: 'auto: 4h strong close, 1h volume', rr: 4, wait: 20 }, // rr 4: John's choice 2026-11-30 (4h: 47t 49% +68R vs 1:3 48t 52% +52R)
   choices: { trend: ['with EMA 200', 'off'], emaGap: ['1 ATR', '1.5 ATR', 'off'], trigger: ['ChoCH + 1st BOS', 'ChoCH only', '1st BOS only', '2nd BOS only', 'ChoCH + 2nd BOS'], entry: ['break close', 'retest'], stop: ['swing', 'order block', 'swing, max 1.5 ATR', '50% of move'], minScore: ['off', '1', '2', '3', '4', '5', '6'], bosStop: ['same', 'swing', 'swing on 1h and up'], confirm: ['off', 'auto: 4h strong close, 1h volume', 'strong close', 'volume 1.5x avg'] },
   paramLabels: { trigger: 'enter on', trend: 'trend filter', emaGap: 'no-trade zone around EMA', showLevels: 'show TP/SL on chart', entry: 'entry', stop: 'stop loss', minScore: 'min ChoCH score', bosStop: '1st BOS stop', confirm: 'buyers/sellers step in', rr: 'reward (R)', wait: 'retest wait' },
@@ -1427,7 +1427,7 @@ registerStrategy({
 // Backtest May-Nov 2026 (1:4, EMA 200, 1 ATR zone): 4h alone 19 trades +26R; 4h + 1h together 97 trades, 38% won, +88R.
 const mtfKey = (tf, v) => v === 'off' ? null : v === 'auto' ? (tf === '4h' ? '1h' : '4h') : (v === tf ? null : v);
 registerStrategy({
-  id: 'mtf', name: 'Your rules', tag: 'other timeframe', enabledByDefault: true,
+  id: 'mtf', name: 'Your rules', tag: 'other timeframe', enabledByDefault: false,
   params: { otherTF: 'auto' },
   choices: { otherTF: ['auto', '1h', '4h', 'off'] },
   paramLabels: { otherTF: 'also show signals from' },
@@ -1571,7 +1571,7 @@ function renderSignals() {
   const list = $('sigList'); list.textContent = '';
   if (!rows.length) {
     const d = document.createElement('div'); d.className = 'empty';
-    d.textContent = 'No signals on these candles. Try another timeframe, or switch off some A+ filters under Strategies and backtest.';
+    d.textContent = STRATEGIES.find(x => x.id === 'setup').enabled ? 'No Buy/Sell signals on these candles yet. Try another timeframe.' : 'Buy/Sell signals are switched off, so the chart shows market structure only (ChoCH and BOS). Turn them back on with the switch under Strategies.';
     list.appendChild(d); return;
   }
   for (const r of rows.slice(0, 12)) {
@@ -2703,7 +2703,7 @@ $('strats').addEventListener('click', e => {
   if (step) { const p = SX.setup.params; p.rr = Math.min(10, Math.max(1, p.rr + +step.dataset.sxStep)); return sxApply(); }
   if (e.target.closest('#sxReset')) {
     Object.assign(SX.setup.params, structuredClone(SX_DEFAULTS.setup)); Object.assign(SX.mtf.params, structuredClone(SX_DEFAULTS.mtf)); Object.assign(SX.ms.params, structuredClone(SX_DEFAULTS.ms));
-    SX.setup.enabled = true; SX.mtf.enabled = true; SX.ms.enabled = SX_DEFAULTS.msOn; return sxApply();
+    SX.setup.enabled = false; SX.mtf.enabled = false; SX.ms.enabled = SX_DEFAULTS.msOn; return sxApply();
   }
   const b = e.target.closest('button[data-sx]'); if (!b) return;
   const key = b.dataset.sx;
