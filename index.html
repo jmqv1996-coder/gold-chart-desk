@@ -360,6 +360,7 @@ button.cday:disabled { cursor: default; }
 /* Long/short position tool: target zone white, stop zone red (John, Dec 2 2026). */
 :root { --pos-target: #5b6475; --pos-target-alpha: .14; }
 :root[data-theme="dark"] { --pos-target: #f2f4f7; --pos-target-alpha: .16; }
+.drawbar button:disabled { opacity: .35; cursor: default; background: none; }
 </style>
 
 <div class="app" id="app">
@@ -440,7 +441,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 44 (Dec 2, 2026)</span>
+        <span id="appVer">App version 45 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1700,12 +1701,24 @@ const FIBS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
 const dr = { tool: 'cursor', items: [], sel: null, temp: null, pending: null, magnet: true, hidden: false, drag: null, cross: null, dirty: true, lastKey: '', block: false, clearArm: 0 };
 try {
   const s = JSON.parse(localStorage.getItem(DRAW_KEY) || 'null');
-  if (s && Array.isArray(s.items)) { dr.items = s.items; dr.magnet = s.magnet !== false; dr.hidden = !!s.hidden; }
+  if (s && Array.isArray(s.items)) { dr.items = s.items; dr.magnet = s.magnet !== false; dr.hidden = !!s.hidden; dr.lockAll = !!s.lockAll; }
 } catch (e) {}
-function saveDrawings() {
-  try { localStorage.setItem(DRAW_KEY, JSON.stringify({ items: dr.items, magnet: dr.magnet, hidden: dr.hidden })); } catch (e) {}
+// Undo / redo (Ctrl+Z, Ctrl+Y): every saved change keeps the drawings as they were just before it.
+const drSnap = () => JSON.stringify(dr.items, (k, v) => k === '_geo' ? undefined : v);
+dr.undo = []; dr.redo = []; dr.saved = drSnap();
+function saveDrawings(fromHistory) {
+  const now = drSnap();
+  if (!fromHistory && now !== dr.saved) { dr.undo.push(dr.saved); if (dr.undo.length > 100) dr.undo.shift(); dr.redo = []; }
+  dr.saved = now;
+  try { localStorage.setItem(DRAW_KEY, JSON.stringify({ items: dr.items, magnet: dr.magnet, hidden: dr.hidden, lockAll: !!dr.lockAll })); } catch (e) {}
   dr.dirty = true; renderDrawBar();
 }
+function drawUndo(redo) {
+  const from = redo ? dr.redo : dr.undo, to = redo ? dr.undo : dr.redo;
+  if (dr.drag || !from.length) { toast(redo ? 'Nothing to redo.' : 'Nothing to undo.'); setTimeout(() => toast(''), 1500); return; }
+  to.push(dr.saved); dr.items = JSON.parse(from.pop()); dr.sel = null; closeTextEditor(false); saveDrawings(true);
+}
+const isLocked = it => !!(dr.lockAll || (it && it.locked));
 const posRR = () => { const s = STRATEGIES.find(x => x.id === 'setup'); return (s && +s.params.rr) || 4; };
 
 /* time <-> bar position (fractional, so drawings made on 4h sit correctly on 1h) */
@@ -1900,13 +1913,16 @@ function renderDrawBar() {
   let hint = '';
   if (t.pts === 2) hint = dr.pending ? 'Now tap the second point' : (t.id === 'long' || t.id === 'short' ? 'Tap the entry, then the stop' : 'Tap the first point');
   else if (t.pts === 1) hint = t.id === 'text' ? 'Tap where the note goes' : 'Tap the chart to place it';
-  else if (dr.sel) hint = dr.sel.type === 'text' ? 'Drag to move, tap again to edit' : 'Drag the line or its dots to adjust';
+  else if (dr.sel) hint = isLocked(dr.sel) ? (dr.lockAll ? 'Locked (all drawings). Unlock with the padlock on the left.' : 'Locked. Tap Lock to unlock.') : dr.sel.type === 'text' ? 'Drag to move, tap again to edit' : 'Drag the line or its dots to adjust';
   const html = TOOLS.map(x => `<button type="button" data-tool="${x.id}" title="${x.name}" aria-label="${x.name}" aria-pressed="${dr.tool === x.id}">${x.icon}</button>`).join('')
     + `<span class="sep"></span>`
     + `<button type="button" data-act="magnet" title="Magnet: snap points to candle open/high/low/close" aria-pressed="${dr.magnet}">${ICON('<path d="M5 3.5v6a5 5 0 0010 0v-6M5 6.5h3M12 6.5h3"/><path d="M8 3.5v6a2 2 0 004 0v-6"/>')}</button>`
     + `<button type="button" data-act="hide" title="${dr.hidden ? 'Show drawings' : 'Hide drawings'}" aria-pressed="${dr.hidden}">${dr.hidden ? ICON('<path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><path d="M3 17L17 3"/>') : ICON('<path d="M2.5 10s2.8-5 7.5-5 7.5 5 7.5 5-2.8 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.3"/>')}</button>`
+    + `<button type="button" data-act="lockall" title="${dr.lockAll ? 'Unlock all drawings' : 'Lock all drawings (stop them moving)'}" aria-pressed="${!!dr.lockAll}">${dr.lockAll ? ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/>') : ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 015.8-1"/>')}</button>`
+    + `<button type="button" data-act="undo" title="Undo (Ctrl+Z)"${dr.undo.length ? '' : ' disabled'}>${ICON('<path d="M7 5L3.5 8.5 7 12"/><path d="M4 8.5h8a4 4 0 010 8H9"/>')}</button>`
     ; const ctxHtml = '' + (dr.sel ? SWATCHES.map(s => `<button type="button" class="sw" data-color="${s}" title="Colour" aria-label="Colour" aria-pressed="${dr.sel.color === s}"><span style="background:${css(s)}"></span></button>`).join('')
-      + `<button type="button" data-act="delete" title="Delete this drawing (Delete key)">${ICON('<path d="M4 6h12M8 6V4h4v2M6 6l.8 10h6.4L14 6"/>')}<span>Delete</span></button>` : '')
+      + `<button type="button" data-act="lock" title="${dr.sel.locked ? 'Unlock this drawing' : 'Lock this drawing'}" aria-pressed="${!!dr.sel.locked}">${dr.sel.locked ? ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/>') : ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 015.8-1"/>')}<span>${dr.sel.locked ? 'Locked' : 'Lock'}</span></button>`
+      + (isLocked(dr.sel) ? '' : `<button type="button" data-act="delete" title="Delete this drawing (Delete key)">${ICON('<path d="M4 6h12M8 6V4h4v2M6 6l.8 10h6.4L14 6"/>')}<span>Delete</span></button>`) : '')
     + (dr.items.length && !dr.sel ? `<button type="button" data-act="clear" title="Remove all drawings">${dr.clearArm > Date.now() ? 'Tap again to clear all' : `Clear all (${dr.items.length})`}</button>` : '')
     + (hint ? `<span class="hint">${hint}</span>` : '');
   bar.innerHTML = html;
@@ -1919,6 +1935,9 @@ const onDrawBar = e => {
   const act = b.dataset.act;
   if (act === 'magnet') { dr.magnet = !dr.magnet; saveDrawings(); }
   if (act === 'hide') { dr.hidden = !dr.hidden; dr.sel = null; saveDrawings(); }
+  if (act === 'lockall') { dr.lockAll = !dr.lockAll; saveDrawings(); toast(dr.lockAll ? 'All drawings locked.' : 'Drawings unlocked.'); setTimeout(() => toast(''), 1500); }
+  if (act === 'lock' && dr.sel) { dr.sel.locked = !dr.sel.locked; if (!dr.sel.locked) delete dr.sel.locked; saveDrawings(); }
+  if (act === 'undo') drawUndo(false);
   if (act === 'delete' && dr.sel) deleteSelected();
   if (act === 'clear') {
     if (dr.clearArm > Date.now()) { dr.items = []; dr.sel = null; dr.clearArm = 0; saveDrawings(); }
@@ -1999,6 +2018,7 @@ wrapEl.addEventListener('pointerdown', e => {
   const hit = hitTest(x, y, mouse ? 6 : 14);
   if (!hit || (!mouse && hit.it !== dr.sel)) return; // on touch, tap selects first (so lines don't stop you panning), then drag
   const wasSel = dr.sel === hit.it;
+  if (isLocked(hit.it)) { if (dr.sel !== hit.it) { dr.sel = hit.it; dr.dirty = true; renderDrawBar(); } return; } // locked: select only, the chart still pans
   dr.sel = hit.it;
   dr.drag = { it: hit.it, handle: hit.handle, orig: JSON.parse(JSON.stringify(hit.it, (k, v) => k === '_geo' ? undefined : v)), x, y,
     L0: dts.coordinateToLogical(x), p0: candleSeries.coordinateToPrice(y), moved: false, wasSel };
@@ -2045,7 +2065,9 @@ chart.subscribeClick(p => {
 });
 document.addEventListener('keydown', e => {
   if (e.target.closest && e.target.closest('input, select, textarea')) return;
-  if ((e.key === 'Delete' || e.key === 'Backspace') && dr.sel) { e.preventDefault(); deleteSelected(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && dr.sel && !isLocked(dr.sel)) { e.preventDefault(); deleteSelected(); }
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); drawUndo(e.shiftKey); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); drawUndo(true); }
   if (e.key === 'Escape') { if (dr.tool !== 'cursor') setTool('cursor'); else if (dr.sel) { dr.sel = null; dr.dirty = true; renderDrawBar(); } }
 });
 renderDrawBar();
