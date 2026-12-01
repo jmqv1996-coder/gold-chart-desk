@@ -356,6 +356,10 @@ button.cday:disabled { cursor: default; }
 /* Up candles are white (John, Dec 2 2026). Light theme keeps a dark outline so they stay visible. */
 :root { --candle-up: #ffffff; --candle-up-edge: #3a4252; }
 :root[data-theme="dark"] { --candle-up: #f2f4f7; --candle-up-edge: #f2f4f7; --vol-up: rgba(242,244,247,.22); }
+
+/* Long/short position tool: target zone white, stop zone red (John, Dec 2 2026). */
+:root { --pos-target: #5b6475; --pos-target-alpha: .14; }
+:root[data-theme="dark"] { --pos-target: #f2f4f7; --pos-target-alpha: .16; }
 </style>
 
 <div class="app" id="app">
@@ -436,7 +440,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 42 (Dec 2, 2026)</span>
+        <span id="appVer">App version 43 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1828,9 +1832,9 @@ function paintItem(g, it, sel, W, H) {
       const entry = it.pts[0].p, stop = it.pts[1].p, tp = it.tp;
       const ys = candleSeries.priceToCoordinate(stop), yt = candleSeries.priceToCoordinate(tp);
       if (ys == null || yt == null) return;
-      const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x, x1 + 30), up = css('--up'), dn = css('--down');
-      g.globalAlpha = .17; g.fillStyle = up; g.fillRect(x1, Math.min(a.y, yt), x2 - x1, Math.abs(yt - a.y));
-      g.fillStyle = dn; g.fillRect(x1, Math.min(a.y, ys), x2 - x1, Math.abs(ys - a.y)); g.globalAlpha = 1;
+      const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x, x1 + 30), up = css('--pos-target') || css('--up'), dn = css('--down'); // target zone white, stop zone red (John)
+      g.globalAlpha = +css('--pos-target-alpha') || .17; g.fillStyle = up; g.fillRect(x1, Math.min(a.y, yt), x2 - x1, Math.abs(yt - a.y));
+      g.globalAlpha = .17; g.fillStyle = dn; g.fillRect(x1, Math.min(a.y, ys), x2 - x1, Math.abs(ys - a.y)); g.globalAlpha = 1;
       g.strokeStyle = css('--muted'); g.lineWidth = 1.2; seg(g, { x: x1, y: a.y }, { x: x2, y: a.y });
       const risk = Math.abs(entry - stop), rew = Math.abs(tp - entry), rr = risk ? rew / risk : 0;
       const pct = v => (v / entry * 100).toFixed(2) + '%';
