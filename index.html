@@ -285,6 +285,13 @@ body { overflow: hidden; }
 .scrim { position: fixed; inset: 0; z-index: 35; background: rgba(0,0,0,.4); }
 .replaybar { border-radius: 6px; }
 
+.app.noside { grid-template-columns: 46px minmax(0, 1fr); grid-template-areas: "top top" "msg msg" "tools chart" "tools bottom"; }
+.app.noside .sidepanel { display: none; }
+.sidetog { position: absolute; z-index: 6; right: 0; top: 8px; width: 20px; height: 40px; padding: 0; border: 1px solid var(--line); border-right: 0; border-radius: 6px 0 0 6px; background: var(--panel); color: var(--gold); cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.sidetog:hover { background: var(--hover); }
+.sidetog svg { width: 12px; height: 12px; transition: transform .15s; }
+.app.noside .sidetog svg { transform: rotate(180deg); }
+@media (max-width: 900px) { .sidetog { display: none; } .app.noside .sidepanel { display: block; } }
 @media (max-width: 900px) {
   body { overflow: auto; }
   .app { height: auto; min-height: 100%; grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
@@ -417,6 +424,7 @@ button.cday:disabled { cursor: default; }
     <div id="chart"></div>
     <canvas id="overlay"></canvas>
     <canvas id="draw"></canvas>
+    <button class="sidetog" id="sideTog" type="button" aria-label="Hide trading panel" title="Hide trading panel"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <div class="legend" id="legend"></div>
     <div class="drawctx" id="drawCtx" hidden></div>
     <div class="toast" id="toast" hidden></div>
@@ -441,7 +449,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 45 (Dec 2, 2026)</span>
+        <span id="appVer">App version 46 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2762,6 +2770,7 @@ try { Object.assign(ui2, JSON.parse(localStorage.getItem('gold-ui-v1') || '{}'))
 function renderBottom() {
   document.querySelectorAll('#bottom [data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === ui2.tab));
   document.querySelectorAll('#bottom [data-bpane]').forEach(p => p.hidden = p.dataset.bpane !== ui2.tab);
+  $('app').classList.toggle('noside', !!ui2.noSide); $('sideTog').title = $('sideTog').ariaLabel = ui2.noSide ? 'Show trading panel' : 'Hide trading panel';
   $('bottom').classList.toggle('closed', ui2.closed); $('bCollapse').setAttribute('aria-expanded', !ui2.closed);
   try { localStorage.setItem('gold-ui-v1', JSON.stringify(ui2)); } catch (e) {}
 }
@@ -2769,6 +2778,7 @@ $('bottom').addEventListener('click', e => {
   const t = e.target.closest('[data-btab]'); if (t) { ui2.tab = t.dataset.btab; ui2.closed = false; renderBottom(); }
   if (e.target.closest('#bCollapse')) { ui2.closed = !ui2.closed; renderBottom(); }
 });
+$('sideTog').onclick = () => { ui2.noSide = !ui2.noSide; renderBottom(); };
 renderBottom();
 // Full screen: the whole app fills the monitor (Esc or the button again to leave). Hidden where the browser can't do it (iPhone).
 const fsEl = document.documentElement;
