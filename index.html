@@ -335,6 +335,23 @@ body { overflow: hidden; }
 .sx-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; color: var(--muted); padding: 2px 2px 8px; }
 .sx-foot button { font: 500 13px var(--sans); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
 @media (max-width: 520px) { .sx-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sx-row { flex-wrap: wrap; } .sx-row select { max-width: 100%; } }
+
+.ctitle { font-size: 12px; font-weight: 600; color: var(--gold); }
+button.cday { font: inherit; color: var(--fg); text-align: left; cursor: pointer; }
+button.cday:disabled { cursor: default; }
+.cday.sel { box-shadow: inset 0 0 0 2px var(--gold); }
+.cnow { width: auto !important; padding: 0 10px; font-size: 12px !important; margin-left: auto; }
+.cdetail { display: flex; flex-direction: column; gap: 2px; }
+.crow { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; padding: 5px 0; border-top: 1px solid var(--line); }
+.crow .side { font: 600 11px var(--mono); padding: 2px 6px; border-radius: 4px; }
+.crow .side.buy { color: var(--up); background: var(--ok-soft); } .crow .side.sell { color: var(--down); background: rgba(217,67,79,.12); }
+.crow b { font: 500 12px var(--mono); }
+.ctotals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ctotals div { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.ctotals span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.ctotals b { font: 500 14px var(--mono); font-variant-numeric: tabular-nums; }
+@media (min-width: 901px) and (max-width: 99999px) { .sidepanel .cday small { display: block; font-size: 9.5px; } }
+#pCal { display: flex; flex-direction: column; gap: 8px; }
 </style>
 
 <div class="app" id="app">
@@ -414,7 +431,7 @@ body { overflow: hidden; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 39 (Dec 1, 2026)</span>
+        <span id="appVer">App version 40 (Dec 1, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2042,7 +2059,7 @@ function loadPaperAccount() {
   const fresh = { start: 2000, balance: 2000, riskPct: pp.riskPct, spread: pp.spread, positions: [], history: [], seq: 1 };
   let s = null; try { s = JSON.parse(localStorage.getItem(paperKey()) || 'null'); } catch (e) {}
   for (const k of Object.keys(pp)) delete pp[k];
-  Object.assign(pp, fresh, s && typeof s.balance === 'number' ? s : {}); pLineKey = '#'; ui.cal = null;
+  Object.assign(pp, fresh, s && typeof s.balance === 'number' ? s : {}); pLineKey = '#'; ui.cal = null; ui.calManual = false; ui.calDay = null;
 }
 // In replay, "now" is the close of the last replayed candle; otherwise the real clock.
 const nowMs = () => (RP.on && state.candles.length) ? (state.candles[state.candles.length - 1].time + tfSec(state.tf)) * 1000 - 1 : Date.now();
@@ -2166,29 +2183,46 @@ function renderHistory() {
       + '</tbody></table></div>' : '<div class="empty">Closed trades appear here.</div>');
 }
 function renderCalendar() {
-  const now = new Date(nowMs()); if (!ui.cal) ui.cal = { y: now.getFullYear(), m: now.getMonth() };
+  // In replay the calendar follows the replay date unless you have flipped months yourself.
+  const now = new Date(nowMs());
+  if (!ui.cal || (RP.on && !ui.calManual)) ui.cal = { y: now.getFullYear(), m: now.getMonth() };
   const { y, m } = ui.cal, first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7, days = new Date(y, m + 1, 0).getDate();
-  const by = {};
-  for (const x of pp.history) { const k = dayKey(x.closeTime); (by[k] = by[k] || { pnl: 0, n: 0, w: 0 }); by[k].pnl += x.pnl; by[k].n++; if (x.pnl > 0) by[k].w++; }
-  const inMonth = Object.entries(by).filter(([k]) => k.startsWith(`${y}-${String(m + 1).padStart(2, '0')}`)).map(([, v]) => v);
-  const net = inMonth.reduce((s, v) => s + v.pnl, 0), nT = inMonth.reduce((s, v) => s + v.n, 0), nW = inMonth.reduce((s, v) => s + v.w, 0);
+  const H = pp.history.slice().sort((a, b) => a.closeTime - b.closeTime), by = {};
+  for (const x of H) { const k = dayKey(x.closeTime); const v = (by[k] = by[k] || { pnl: 0, n: 0, w: 0, l: 0, r: 0, list: [] }); v.pnl += x.pnl; v.n++; if (x.pnl > 0) v.w++; else if (x.pnl < 0) v.l++; v.r += x.r || 0; v.list.push(x); }
+  const mk = `${y}-${String(m + 1).padStart(2, '0')}`;
+  const inMonth = Object.entries(by).filter(([k]) => k.startsWith(mk)).map(([, v]) => v);
+  const sum = a => a.reduce((s, v) => s + v, 0);
+  const net = sum(inMonth.map(v => v.pnl)), nT = sum(inMonth.map(v => v.n)), nW = sum(inMonth.map(v => v.w)), nL = sum(inMonth.map(v => v.l)), mR = sum(inMonth.map(v => v.r));
   const green = inMonth.filter(v => v.pnl > 0).length, red = inMonth.filter(v => v.pnl < 0).length;
   let cells = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="cdow">${d}</div>`).join('') + '<div class="cday blank"></div>'.repeat(lead);
   const todayK = dayKey(nowMs());
   for (let d = 1; d <= days; d++) {
-    const k = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`, v = by[k];
-    cells += `<div class="cday${v ? (v.pnl > 0 ? ' win' : v.pnl < 0 ? ' loss' : '') : ''}${k === todayK ? ' today' : ''}"><span class="dn">${d}</span>${v ? `<b>${money(v.pnl)}</b><small>${v.n} trade${v.n > 1 ? 's' : ''}</small>` : ''}</div>`;
+    const k = `${mk}-${String(d).padStart(2, '0')}`, v = by[k];
+    cells += `<button type="button" class="cday${v ? (v.pnl > 0 ? ' win' : v.pnl < 0 ? ' loss' : '') : ''}${k === todayK ? ' today' : ''}${ui.calDay === k ? ' sel' : ''}"${v ? ` data-day="${k}"` : ' disabled'}><span class="dn">${d}</span>${v ? `<b title="${money(v.pnl)}">${v.pnl < 0 ? '-' : v.pnl > 0 ? '+' : ''}$${Math.abs(Math.round(v.pnl)).toLocaleString('en-US')}</b><small>${v.w}W ${v.l}L</small>` : ''}</button>`;
   }
-  $('pCal').innerHTML = `<div class="chead"><button type="button" data-cal="-1" aria-label="Previous month">‹</button><b>${first.toLocaleString([], { month: 'long', year: 'numeric' })}</b><button type="button" data-cal="1" aria-label="Next month">›</button></div>
-    <div class="psum">Month: <b class="${net > 0 ? 'up' : net < 0 ? 'down' : ''}">${money(net)}</b> · ${nT} trades · ${nT ? Math.round(nW / nT * 100) : 0}% won · ${green} green day${green === 1 ? '' : 's'}, ${red} red</div>
-    <div class="cgrid">${cells}</div>`;
+  // whole account: totals, best/worst day, deepest drop from a high
+  const all = { n: H.length, w: H.filter(x => x.pnl > 0).length, net: sum(H.map(x => x.pnl)), r: sum(H.map(x => x.r || 0)) };
+  let bal = pp.start, peak = pp.start, dd = 0; for (const x of H) { bal += x.pnl; peak = Math.max(peak, bal); dd = Math.max(dd, peak - bal); }
+  const dayVals = Object.entries(by).map(([k, v]) => [k, v.pnl]); const best = dayVals.reduce((a, b) => (!a || b[1] > a[1] ? b : a), null), worst = dayVals.reduce((a, b) => (!a || b[1] < a[1] ? b : a), null);
+  const fmtDay = k => new Date(k + 'T12:00:00').toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+  const tile = (k, v, cls = '') => `<div><span>${k}</span><b class="${cls}">${v}</b></div>`;
+  const sel = ui.calDay && by[ui.calDay];
+  $('pCal').innerHTML = `<div class="ctitle">${RP.on ? 'Replay calendar · practice account' : 'Calendar · paper account'}</div>
+    <div class="chead"><button type="button" data-cal="-1" aria-label="Previous month">‹</button><b>${first.toLocaleString([], { month: 'long', year: 'numeric' })}</b><button type="button" data-cal="1" aria-label="Next month">›</button>${RP.on && ui.calManual ? '<button type="button" class="cnow" data-cal="now">Replay month</button>' : ''}</div>
+    <div class="psum">Month: <b class="${net > 0 ? 'up' : net < 0 ? 'down' : ''}">${money(net)}</b> · ${nW}W ${nL}L${nT ? ` (${Math.round(nW / nT * 100)}%)` : ''} · <b class="${mR > 0 ? 'up' : mR < 0 ? 'down' : ''}">${mR >= 0 ? '+' : ''}${mR.toFixed(1)}R</b> · ${green} green, ${red} red day${red === 1 ? '' : 's'}</div>
+    <div class="cgrid">${cells}</div>
+    ${sel ? `<div class="cdetail"><div class="ph3">${fmtDay(ui.calDay)}</div>${sel.list.map(x => `<div class="crow"><span class="side ${x.dir > 0 ? 'buy' : 'sell'}">${x.dir > 0 ? 'BUY' : 'SELL'}</span><span>${new Date(x.closeTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${x.reason}</span><b class="${x.pnl > 0 ? 'up' : x.pnl < 0 ? 'down' : ''}">${money(x.pnl)}${x.r != null ? ` · ${x.r >= 0 ? '+' : ''}${x.r.toFixed(1)}R` : ''}</b></div>`).join('')}</div>` : (H.length ? '<div class="pnote">Tap a coloured day to see its trades.</div>' : '')}
+    <div class="ph3">${RP.on ? 'Whole replay account' : 'Whole account'}</div>
+    <div class="ctotals">${tile('Trades', all.n)}${tile('Won', all.n ? `${all.w} (${Math.round(all.w / all.n * 100)}%)` : '0')}${tile('Net', money(all.net), all.net > 0 ? 'up' : all.net < 0 ? 'down' : '')}${tile('Net R', (all.r >= 0 ? '+' : '') + all.r.toFixed(1) + 'R', all.r > 0 ? 'up' : all.r < 0 ? 'down' : '')}${tile('Best day', best ? money(best[1]) : '–', 'up')}${tile('Worst day', worst ? money(worst[1]) : '–', 'down')}${tile('Biggest drop', dd ? '-' + usd(dd) : '–')}${tile('Balance', usd(pp.balance))}</div>`;
 }
 
 /* ---------- events ---------- */
 $('paperPanel').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.ptab) { ui.tab = b.dataset.ptab; renderPaper(); return; }
-  if (b.dataset.cal) { const c = ui.cal; c.m += +b.dataset.cal; if (c.m < 0) { c.m = 11; c.y--; } if (c.m > 11) { c.m = 0; c.y++; } renderCalendar(); return; }
+  if (b.dataset.day) { ui.calDay = ui.calDay === b.dataset.day ? null : b.dataset.day; renderCalendar(); return; }
+  if (b.dataset.cal === 'now') { ui.calManual = false; ui.calDay = null; renderCalendar(); return; }
+  if (b.dataset.cal) { ui.calManual = true; ui.calDay = null; const c = ui.cal; c.m += +b.dataset.cal; if (c.m < 0) { c.m = 11; c.y--; } if (c.m > 11) { c.m = 0; c.y++; } renderCalendar(); return; }
   if (b.dataset.close) { const p = pp.positions.find(x => x.id === +b.dataset.close), px = livePx(); if (p && px != null) { const { ask, bid } = askBid(px); closePosition(p, p.dir > 0 ? bid : ask, 'Closed by you'); paperMsg('Trade closed.'); } return; }
   if (b.id === 'pBuy') { ui.side = 1; renderPaper(true); }
   if (b.id === 'pSell') { ui.side = -1; renderPaper(true); }
