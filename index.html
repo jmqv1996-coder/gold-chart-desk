@@ -526,7 +526,10 @@ const TwelveGold = {
   stamp: ms => new Date(ms).toISOString().slice(0, 19).replace('T', ' '),
   async history(tf, endMs) { return this.q(`interval=${TD_INT[tf]}&outputsize=5000` + (endMs ? `&end_date=${encodeURIComponent(this.stamp(endMs))}` : '')).then(r => endMs ? r.filter(k => k.time * 1000 <= endMs) : r); },
   async latest(tf) { return this.q(`interval=${TD_INT[tf]}&outputsize=2`); },
-  async forward(tf, startMs) { return this.q(`interval=${TD_INT[tf]}&outputsize=1000&start_date=${encodeURIComponent(this.stamp(startMs))}`); },
+  async forward(tf, startMs) { // a bounded window, so the server returns the candles right after startMs (not the newest ones)
+    const endMs = Math.min(Date.now() + 864e5, startMs + 1500 * tfSec(tf) * 1000);
+    return this.q(`interval=${TD_INT[tf]}&outputsize=5000&start_date=${encodeURIComponent(this.stamp(startMs))}&end_date=${encodeURIComponent(this.stamp(endMs))}`).then(r => r.filter(k => k.time * 1000 >= startMs));
+  },
 };
 // ---- Long XAU/USD history (1h and 4h back to 2020), downloaded once in the background and kept on this device ----
 // Free plan: 8 requests a minute, so older chunks are fetched 9 seconds apart. 1h since 2020 is about 8 requests, 4h about 2.
@@ -2226,6 +2229,8 @@ const ReplayFeed = {
   async latest() { return []; },
 };
 const isLive = () => RP.real && RP.real.kind === 'live';
+// Real XAU/USD history already saved on this device (1h and 4h back to 2020): replay straight from it, no downloads.
+const savedAll = (tf, fromMs) => { const r = RP.real && RP.real.long && RP.real.long[tf]; return r && r.rows.length > 300 && r.rows[0].time * 1000 <= fromMs ? r.rows : null; };
 async function fwd(tf, startMs) { // candles starting at startMs, oldest first
   if (isLive()) return RP.real.forward(tf, startMs);
   return [];
@@ -2247,6 +2252,8 @@ function replayKeys() {
 }
 // Other-timeframe candles, cut at the replay time (a candle that hasn't closed yet is dropped by the strategy itself).
 async function loadReplayHTF(k, aroundMs) {
+  const saved = savedAll(k, aroundMs);
+  if (saved) { RP.htfAll[k] = saved; RP['htfEnd' + k] = true; return; }
   if (isLive()) {
     const before = await RP.real.history(k, aroundMs);
     const after = await fwd(k, aroundMs + 1);
@@ -2259,7 +2266,7 @@ function replayHTF() {
   for (const k of replayKeys()) {
     const all = RP.htfAll[k]; if (!all) { if (!RP.htfLoading) { RP.htfLoading = true; loadReplayHTF(k, nowSec * 1000).finally(() => { RP.htfLoading = false; replayHTF(); drawStrategies(); }); } continue; }
     let hi = all.length; while (hi > 0 && all[hi - 1].time >= nowSec) hi--;
-    state.htf[k] = all.slice(0, hi);
+    state.htf[k] = all.slice(Math.max(0, hi - 3000), hi); // recent part only: enough for EMA 200 and structure, fast to recompute
     // fetch more of the other timeframe as replay moves forward
     if (isLive() && !RP.htfLoading && all.length && all[all.length - 1].time < nowSec + tfSec(k) * 5 && !RP['htfEnd' + k]) {
       RP.htfLoading = true;
@@ -2276,7 +2283,9 @@ async function startReplay(startMs, tf) {
   toast('Loading replay candles…');
   let past = [], fut = [];
   try {
-    if (isLive()) {
+    const saved = savedAll(tf, startMs);
+    if (saved) { const cut = Math.floor(startMs / 1000); past = saved.filter(k => k.time <= cut).map(k => ({ ...k })); fut = saved.filter(k => k.time > cut).map(k => ({ ...k })); }
+    else if (isLive()) {
       past = await RP.real.history(tf, startMs);
       fut = (await fwd(tf, startMs + 1)).filter(k => !past.length || k.time > past[past.length - 1].time);
     } else {
