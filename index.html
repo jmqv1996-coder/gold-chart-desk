@@ -524,7 +524,7 @@ const TwelveGold = {
     return (j.values || []).map(v => ({ time: Math.floor(Date.parse(v.datetime.replace(' ', 'T') + (v.datetime.length > 10 ? 'Z' : 'T00:00:00Z')) / 1000), open: +v.open, high: +v.high, low: +v.low, close: +v.close, volume: +(v.volume || 0) })).filter(k => !wkend(k.time, daily));
   },
   stamp: ms => new Date(ms).toISOString().slice(0, 19).replace('T', ' '),
-  async history(tf, endMs) { return this.q(`interval=${TD_INT[tf]}&outputsize=1000` + (endMs ? `&end_date=${encodeURIComponent(this.stamp(endMs))}` : '')).then(r => endMs ? r.filter(k => k.time * 1000 <= endMs) : r); },
+  async history(tf, endMs) { return this.q(`interval=${TD_INT[tf]}&outputsize=5000` + (endMs ? `&end_date=${encodeURIComponent(this.stamp(endMs))}` : '')).then(r => endMs ? r.filter(k => k.time * 1000 <= endMs) : r); },
   async latest(tf) { return this.q(`interval=${TD_INT[tf]}&outputsize=2`); },
   async forward(tf, startMs) { return this.q(`interval=${TD_INT[tf]}&outputsize=1000&start_date=${encodeURIComponent(this.stamp(startMs))}`); },
 };
