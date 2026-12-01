@@ -303,6 +303,38 @@ body { overflow: hidden; }
   .sidepanel { overflow: visible; }
   .srcbox { top: 96px; }
 }
+
+/* strategy sheet */
+.drawer .strats { gap: 10px; }
+.sx-card { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.sx-card h3 { margin: 0 0 4px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.sx-hero { border-color: var(--gold); background: linear-gradient(180deg, var(--gold-soft), transparent 70%), var(--bg); gap: 10px; }
+.sx-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sx-title { font-size: 18px; font-weight: 600; } .sx-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.sx-state { font: 12px var(--mono); color: var(--fg); } .sx-state.small { color: var(--muted); } .sx-state:empty { display: none; }
+.sx-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } .sx-tiles:empty { display: none; }
+.sx-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sx-tile span { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.sx-tile b { font: 500 16px var(--mono); font-variant-numeric: tabular-nums; }
+.sx-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+.sx-card h3 + .sx-row { border-top: 0; }
+.sx-lbl { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .sx-lbl b { font-size: 13px; font-weight: 500; } .sx-lbl small { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+.sx-row select, .sx-row input[type="number"] { flex: none; max-width: 52%; font: 13px var(--sans); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.sx-row input[type="number"] { width: 70px; font-family: var(--mono); }
+.seg { flex: none; display: inline-flex; padding: 2px; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; }
+.seg button { font: 500 12px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 5px; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+.seg button[aria-checked="true"] { color: var(--gold); background: var(--gold-soft); }
+.sw-toggle { flex: none; width: 38px; height: 22px; border-radius: 999px; border: 0; background: var(--line); position: relative; cursor: pointer; padding: 0; }
+.sw-toggle span { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+.sw-toggle[aria-checked="true"] { background: var(--gold-soft); box-shadow: inset 0 0 0 1px var(--gold); }
+.sw-toggle[aria-checked="true"] span { transform: translateX(16px); background: var(--gold); }
+.sw-toggle.big { width: 46px; height: 26px; } .sw-toggle.big span { width: 20px; height: 20px; } .sw-toggle.big[aria-checked="true"] span { transform: translateX(20px); }
+.stepper { flex: none; display: inline-flex; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; }
+.stepper button { width: 32px; height: 30px; border: 0; background: none; color: var(--fg); font-size: 16px; cursor: pointer; }
+.stepper b { font: 500 13px var(--mono); min-width: 40px; text-align: center; }
+.sx-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 12px; color: var(--muted); padding: 2px 2px 8px; }
+.sx-foot button { font: 500 13px var(--sans); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+@media (max-width: 520px) { .sx-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sx-row { flex-wrap: wrap; } .sx-row select { max-width: 100%; } }
 </style>
 
 <div class="app" id="app">
@@ -424,7 +456,7 @@ body { overflow: hidden; }
 
   <div class="scrim" id="scrim" hidden></div>
   <aside class="drawer" id="panel" hidden aria-label="Strategies">
-    <div class="drawer-head"><b>Strategies</b><span class="dnote">Changes apply to the chart right away.</span><button type="button" id="stratClose" title="Close">✕</button></div>
+    <div class="drawer-head"><b>Strategy</b><span class="dnote"></span><button type="button" id="stratClose" title="Close">✕</button></div>
     <div class="strats" id="strats"></div>
   </aside>
 </div>
@@ -1460,6 +1492,7 @@ function renderSignals() {
 
 /* ---------- side-by-side backtest ---------- */
 function renderCompare() {
+  if (typeof updateStratPanel === 'function') updateStratPanel();
   const rows = STRATEGIES.filter(s => s.enabled && s.backtest && state.results[s.id] && state.results[s.id].stats); // only strategies switched on
   const ap = state.results.aplus;
   const yr = state.results.setup;
@@ -2457,32 +2490,104 @@ TIMEFRAMES.forEach(t => {
   $('tfs').appendChild(b);
 });
 
-STRATEGIES.forEach(s => {
-  const box = document.createElement('div'); box.className = 'strat';
-  box.innerHTML = `<label><input type="checkbox" id="st-${s.id}" ${s.enabled ? 'checked' : ''}> ${s.name}</label>`
-    + (s.tag ? `<span class="tag">${s.tag}</span>` : '')
-    + Object.entries(s.params).map(([k, v]) => {
-        const id = `st-${s.id}-${k}`, name = (s.paramLabels || {})[k] || k;
-        if (s.choices && s.choices[k]) return `<span class="p">${name} <select id="${id}">${s.choices[k].map(o => `<option${o === v ? ' selected' : ''}>${o}</option>`).join('')}</select></span>`;
-        if (typeof v === 'boolean') return `<label class="p"><input type="checkbox" id="${id}"${v ? ' checked' : ''}> ${name}</label>`;
-        return `<span class="p">${name} <input type="number" min="1" max="500" id="${id}" value="${v}"></span>`;
-      }).join('')
-    + `<span class="stat" data-stat="${s.id}"></span>`;
-  $('strats').appendChild(box);
-  box.querySelector(`#st-${s.id}`).onchange = e => { s.enabled = e.target.checked; drawStrategies(); updateHeader(); loadHTF(true); };
-  Object.keys(s.params).forEach(k => box.querySelector(`#st-${s.id}-${k}`).onchange = e => {
-    const t = e.target, old = s.params[k];
-    if (typeof old === 'boolean') s.params[k] = t.checked;
-    else if (typeof old === 'string') s.params[k] = t.value;
-    else { const v = Math.round(+t.value); if (!(v >= 1)) return; s.params[k] = v; }
-    drawStrategies(); updateHeader(); loadHTF();
-  });
+/* ---------- Strategy panel: only John's ChoCH + 1st BOS rules, grouped like a settings sheet ---------- */
+// The other test strategies stay in the code (switched off) but are no longer shown.
+const SX = {
+  setup: STRATEGIES.find(s => s.id === 'setup'), mtf: STRATEGIES.find(s => s.id === 'mtf'), ms: STRATEGIES.find(s => s.id === 'structure'),
+};
+const SX_DEFAULTS = { setup: structuredClone(SX.setup.params), mtf: structuredClone(SX.mtf.params), ms: structuredClone(SX.ms.params), msOn: SX.ms.enabled };
+const SX_GROUPS = [
+  { title: 'Entry', rows: [
+    ['setup', 'trigger', 'Trade on', 'Which breaks give a trade after the trend changes.'],
+    ['setup', 'entry', 'Entry', 'Break close enters when the break candle closes. Retest waits for price to come back to the broken level.'],
+    ['setup', 'wait', 'Retest wait', 'Candles to wait for the retest before cancelling.', s => s.params.entry === 'retest'],
+  ] },
+  { title: 'Filters', rows: [
+    ['setup', 'trend', 'Trend filter', 'Buy only above the 200 EMA, sell only below it.'],
+    ['setup', 'emaGap', 'No-trade zone', 'Skip breaks this close to the 200 EMA (the dashed lines).'],
+    ['setup', 'confirm', 'Buyers/sellers step in', '4h: break candle closes in its top or bottom 30%. 1h: volume at least 1.5x the 20-candle average (skipped when the price feed has no volume).'],
+    ['setup', 'minScore', 'Min ChoCH score', 'Optional quality score out of 6. Off is your current rule.'],
+  ] },
+  { title: 'Risk', rows: [
+    ['setup', 'stop', 'Stop loss', 'Swing puts the stop beyond the leg that made the break.'],
+    ['setup', 'bosStop', '1st BOS stop', 'Stop for the 1st BOS trade.'],
+    ['setup', 'rr', 'Reward', 'Take profit as a multiple of the risk.', null, 'rr'],
+    ['setup', 'showLevels', 'Show TP/SL on chart', 'Off keeps the chart to Buy/Sell arrows only.'],
+  ] },
+  { title: 'Market structure', rows: [
+    ['ms', 'swing', 'Swing length', 'Candles on each side that make a swing high or low.'],
+    ['ms', 'breakOn', 'Break on', 'A break counts on the candle close or on the wick.'],
+    ['ms', 'chochMode', 'ChoCH level', 'Which swing has to break for a change of character.'],
+    ['msOn', null, 'Show structure lines', 'Draw BOS/ChoCH lines and HH/HL/LH/LL labels.'],
+  ] },
+];
+const sxEsc = t => String(t).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+function sxControl(sk, k, kind) {
+  if (sk === 'msOn') return `<button type="button" class="sw-toggle" role="switch" data-sx="msOn" aria-checked="${SX.ms.enabled}"><span></span></button>`;
+  const s = SX[sk], v = s.params[k], ch = s.choices && s.choices[k];
+  const id = `sx-${sk}-${k}`;
+  if (kind === 'rr') return `<span class="stepper"><button type="button" data-sx-step="-1" aria-label="Less reward">−</button><b>1:${v}</b><button type="button" data-sx-step="1" aria-label="More reward">+</button></span>`;
+  if (typeof v === 'boolean') return `<button type="button" class="sw-toggle" role="switch" data-sx="${sk}.${k}" aria-checked="${v}"><span></span></button>`;
+  if (ch && ch.length <= 3 && ch.every(o => o.length <= 14)) return `<span class="seg" role="radiogroup">${ch.map(o => `<button type="button" role="radio" data-sx="${sk}.${k}" data-val="${sxEsc(o)}" aria-checked="${o === v}">${sxEsc(o)}</button>`).join('')}</span>`;
+  if (ch) return `<select id="${id}" data-sx="${sk}.${k}">${ch.map(o => `<option${o === v ? ' selected' : ''}>${sxEsc(o)}</option>`).join('')}</select>`;
+  return `<input id="${id}" type="number" min="1" max="500" data-sx="${sk}.${k}" value="${v}">`;
+}
+function renderStratPanel() {
+  const other = mtfKey(state.tf, SX.mtf.params.otherTF);
+  const html = `<section class="sx-card sx-hero">
+      <div class="sx-top"><div><div class="sx-title">ChoCH + 1st BOS</div><div class="sx-sub">Your rules on the ${state.tf.toUpperCase()} chart</div></div>
+        <button type="button" class="sw-toggle big" role="switch" data-sx="setupOn" aria-checked="${SX.setup.enabled}" aria-label="Show this strategy"><span></span></button></div>
+      <div class="sx-state" id="sxState"></div>
+      <div class="sx-tiles" id="sxTiles"></div>
+      <div class="sx-row sx-other"><div class="sx-lbl"><b>Also show signals from</b><small>${other ? `Adds ${other} Buy/Sell arrows to this chart.` : 'Off on this timeframe.'}</small></div>
+        <span class="seg" role="radiogroup">${SX.mtf.choices.otherTF.map(o => `<button type="button" role="radio" data-sx="mtf.otherTF" data-val="${o}" aria-checked="${o === SX.mtf.params.otherTF}">${o}</button>`).join('')}</span></div>
+      <div class="sx-state small" id="sxOther"></div>
+    </section>`
+    + SX_GROUPS.map(g => `<section class="sx-card"><h3>${g.title}</h3>` + g.rows.filter(r => !r[4] || r[4](SX[r[0]])).map(([sk, k, label, help, , kind]) =>
+        `<div class="sx-row"><div class="sx-lbl"><b>${label}</b><small>${help}</small></div>${sxControl(sk, k, kind)}</div>`).join('') + '</section>').join('')
+    + `<div class="sx-foot"><button type="button" id="sxReset">Reset to my rules</button><span>Changes apply right away. Your settings reset when the app reloads.</span></div>`;
+  $('strats').innerHTML = html;
+  updateStratPanel();
+}
+function updateStratPanel() {
+  if (!$('sxTiles')) return;
+  const r = state.results.setup, st = r && r.stats;
+  $('sxState').textContent = !SX.setup.enabled ? 'Switched off. Turn it on to see Buy/Sell arrows.' : (r && r.summary ? r.summary.split(' · ')[0] : 'Calculating…');
+  const tile = (k, v, cls = '') => `<div class="sx-tile"><span>${k}</span><b class="${cls}">${v}</b></div>`;
+  $('sxTiles').innerHTML = st && SX.setup.enabled
+    ? tile('Trades', st.trades) + tile('Win rate', (st.winRate * 100).toFixed(0) + '%') + tile('Net', (st.netR >= 0 ? '+' : '') + st.netR.toFixed(1) + 'R', st.netR >= 0 ? 'up' : 'down') + tile('Worst drop', st.maxDD.toFixed(0) + 'R')
+    : '';
+  const m = state.results.mtf;
+  $('sxOther').textContent = SX.mtf.enabled && m && m.summary && m.summary !== 'Off' ? m.summary : '';
+}
+function sxApply() { drawStrategies(); updateHeader(); loadHTF(true); renderStratPanel(); }
+$('strats').addEventListener('click', e => {
+  const step = e.target.closest('[data-sx-step]');
+  if (step) { const p = SX.setup.params; p.rr = Math.min(10, Math.max(1, p.rr + +step.dataset.sxStep)); return sxApply(); }
+  if (e.target.closest('#sxReset')) {
+    Object.assign(SX.setup.params, structuredClone(SX_DEFAULTS.setup)); Object.assign(SX.mtf.params, structuredClone(SX_DEFAULTS.mtf)); Object.assign(SX.ms.params, structuredClone(SX_DEFAULTS.ms));
+    SX.setup.enabled = true; SX.mtf.enabled = true; SX.ms.enabled = SX_DEFAULTS.msOn; return sxApply();
+  }
+  const b = e.target.closest('button[data-sx]'); if (!b) return;
+  const key = b.dataset.sx;
+  if (key === 'setupOn') { SX.setup.enabled = !SX.setup.enabled; SX.mtf.enabled = SX.setup.enabled; return sxApply(); }
+  if (key === 'msOn') { SX.ms.enabled = !SX.ms.enabled; return sxApply(); }
+  const [sk, k] = key.split('.'), s = SX[sk];
+  if (typeof s.params[k] === 'boolean') s.params[k] = !s.params[k]; else s.params[k] = b.dataset.val;
+  sxApply();
 });
+$('strats').addEventListener('change', e => {
+  const t = e.target.closest('[data-sx]'); if (!t) return;
+  const [sk, k] = t.dataset.sx.split('.'), s = SX[sk];
+  if (typeof s.params[k] === 'number') { const v = Math.round(+t.value); if (!(v >= 1)) return; s.params[k] = v; } else s.params[k] = t.value;
+  sxApply();
+});
+renderStratPanel();
 
 /* ---------- installable app: offline cache (only on the hosted site, which has a manifest) ---------- */
 try { if (document.querySelector('link[rel="manifest"]') && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js'); } catch (e) {}
 /* ---------- workspace: strategies drawer, bottom tabs, theme ---------- */
-function openStrats(open) { $('panel').hidden = !open; $('scrim').hidden = !open; $('stratBtn').setAttribute('aria-expanded', open); }
+function openStrats(open) { if (open) renderStratPanel(); $('panel').hidden = !open; $('scrim').hidden = !open; $('stratBtn').setAttribute('aria-expanded', open); }
 $('stratBtn').onclick = () => openStrats($('panel').hidden);
 $('stratClose').onclick = () => openStrats(false);
 $('scrim').onclick = () => openStrats(false);
