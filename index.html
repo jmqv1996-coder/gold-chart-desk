@@ -528,6 +528,71 @@ const TwelveGold = {
   async latest(tf) { return this.q(`interval=${TD_INT[tf]}&outputsize=2`); },
   async forward(tf, startMs) { return this.q(`interval=${TD_INT[tf]}&outputsize=1000&start_date=${encodeURIComponent(this.stamp(startMs))}`); },
 };
+// ---- Long XAU/USD history (1h and 4h back to 2020), downloaded once in the background and kept on this device ----
+// Free plan: 8 requests a minute, so older chunks are fetched 9 seconds apart. 1h since 2020 is about 8 requests, 4h about 2.
+const XAU_LONG = { '1h': true, '4h': true }, XAU_FROM = Date.UTC(2020, 0, 1) / 1000;
+const XDB = {
+  db: null,
+  open() { if (this.db) return this.db; this.db = new Promise((ok, no) => { try { const r = indexedDB.open('gold-xau-v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('series'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }); return this.db; },
+  async get(k) { try { const db = await this.open(); return await new Promise(ok => { const q = db.transaction('series').objectStore('series').get(k); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); } catch (e) { return null; } },
+  async put(k, v) { try { const db = await this.open(); db.transaction('series', 'readwrite').objectStore('series').put(v, k); } catch (e) {} },
+};
+const xPack = rows => rows.map(k => [k.time, k.open, k.high, k.low, k.close]);
+const xUnpack = rows => rows.map(r => ({ time: r[0], open: r[1], high: r[2], low: r[3], close: r[4], volume: 0 }));
+function xMerge(a, b) { const m = new Map(); for (const k of a) m.set(k.time, k); for (const k of b) m.set(k.time, k); return [...m.values()].sort((x, y) => x.time - y.time); }
+const xWait = ms => new Promise(r => setTimeout(r, ms));
+Object.assign(TwelveGold, {
+  long: {}, // tf -> { rows, done }
+  async loadLong(tf) {
+    let rec = this.long[tf];
+    if (!rec) { const s = await XDB.get('XAU/USD ' + tf); rec = this.long[tf] = s ? { rows: xUnpack(s.rows), done: s.done } : { rows: [], done: false }; }
+    // newest candles: the latest 5000, then fill any gap back to what is saved
+    let fresh = await this.q(`interval=${TD_INT[tf]}&outputsize=5000`);
+    for (let i = 0; i < 8 && rec.rows.length && fresh.length && fresh[0].time > rec.rows[rec.rows.length - 1].time; i++) {
+      await xWait(9000);
+      const more = await this.q(`interval=${TD_INT[tf]}&outputsize=5000&end_date=${encodeURIComponent(this.stamp(fresh[0].time * 1000 - 1000))}`);
+      if (!more.length) break; fresh = xMerge(more, fresh);
+    }
+    rec.rows = xMerge(rec.rows, fresh);
+    XDB.put('XAU/USD ' + tf, { rows: xPack(rec.rows), done: rec.done });
+    if (!rec.done && !rec.queued) { rec.queued = true; this.fillQ = (this.fillQ || Promise.resolve()).then(() => this.backfill(tf)); } // one download at a time, to respect 8 a minute
+    return rec.rows.map(k => ({ ...k }));
+  },
+  async backfill(tf) {
+    const rec = this.long[tf]; if (!rec || rec.filling || rec.done) return;
+    rec.filling = true;
+    try {
+      while (rec.rows.length && rec.rows[0].time > XAU_FROM) {
+        await xWait(9000);
+        toast(`Downloading older ${tf} XAU/USD history… back to ${new Date(rec.rows[0].time * 1000).getFullYear()}`);
+        const older = (await this.q(`interval=${TD_INT[tf]}&outputsize=5000&end_date=${encodeURIComponent(this.stamp(rec.rows[0].time * 1000 - 1000))}`)).filter(k => k.time < rec.rows[0].time);
+        if (!older.length) break;
+        rec.rows = older.concat(rec.rows);
+        XDB.put('XAU/USD ' + tf, { rows: xPack(rec.rows), done: false });
+        this.showLong(tf);
+      }
+      rec.done = true; XDB.put('XAU/USD ' + tf, { rows: xPack(rec.rows), done: true });
+      toast(''); this.showLong(tf);
+    } catch (e) { console.warn('XAU history download paused', e); toast(''); }
+    rec.filling = false;
+  },
+  showLong(tf) { // put newly downloaded older candles on the chart / into the other-timeframe signals
+    if (state.feed !== this || RP.on) return;
+    const rows = this.long[tf].rows;
+    if (state.tf === tf && state.candles.length) {
+      const add = rows.filter(k => k.time < state.candles[0].time);
+      if (add.length) { state.candles = add.map(k => ({ ...k })).concat(state.candles); state.noMore = false; setAll(add.length); }
+    } else if (state.htf && state.htf[tf]) { state.htf[tf] = xMerge(rows, state.htf[tf]); drawStrategies(); }
+  },
+});
+const tdHistory = TwelveGold.history;
+TwelveGold.history = async function (tf, endMs) {
+  if (!XAU_LONG[tf]) return tdHistory.call(this, tf, endMs);
+  if (!endMs) return this.loadLong(tf);
+  const rec = this.long[tf];
+  if (rec && rec.rows.length && rec.rows[0].time * 1000 <= endMs) { const r = rec.rows.filter(k => k.time * 1000 <= endMs); return r.slice(-5000).map(k => ({ ...k })); }
+  return tdHistory.call(this, tf, endMs);
+};
 BinanceGold.forward = async function (tf, startMs) { return this.parse(await this.get(`/api/v3/klines?symbol=PAXGUSDT&interval=${tf}&limit=1000&startTime=${startMs}`)); };
 
 // Made-up candles so the app still works where live prices are blocked. Not real prices.
@@ -2475,7 +2540,7 @@ async function loadOlder() {
     const older = await state.feed.history(tf, state.candles[0].time * 1000 - 1);
     if (tf !== state.tf) return;
     const fresh = older.filter(k => k.time < state.candles[0].time);
-    if (!fresh.length || state.candles.length > 20000) state.noMore = true;
+    if (!fresh.length || state.candles.length > 60000) state.noMore = true;
     else { state.candles = fresh.concat(state.candles); setAll(fresh.length); }
   } catch (e) { console.warn(e); }
   finally { state.loadingMore = false; toast(''); }
