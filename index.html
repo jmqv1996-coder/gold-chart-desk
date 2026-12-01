@@ -392,7 +392,8 @@ button.cday:disabled { cursor: default; }
       </span>
       <span class="rpctl" id="rpCtl" hidden>
         <button type="button" id="rpPlay">▶ Play</button>
-        <button type="button" id="rpStep">Next candle ▸</button>
+        <button type="button" id="rpBack" title="Go back one candle (Shift + Left arrow)">◂ Back</button>
+        <button type="button" id="rpStep" title="Next candle (Shift + Right arrow)">Next candle ▸</button>
         <select id="rpSpeed" aria-label="Speed"><option value="1">1 candle/s</option><option value="3" selected>3/s</option><option value="10">10/s</option><option value="30">30/s</option></select>
         <button type="button" id="rpRestart">New start</button>
       </span>
@@ -431,7 +432,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 40 (Dec 1, 2026)</span>
+        <span id="appVer">App version 41 (Dec 1, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2416,12 +2417,29 @@ $('rpPreset').onchange = e => { const d = +e.target.value; if (!d) return; const
 $('rpGo').onclick = () => { const v = $('rpDate').value; if (!v) return; const [y, m, d] = v.split('-').map(Number); startReplay(new Date(y, m - 1, d).getTime()); };
 $('rpPlay').onclick = replayPlay;
 $('rpStep').onclick = () => { replayPause(); replayStep(1); };
+// Step back: hides the last candle again. Paper trades can't be undone, so it stops at your last trade (open or close).
+function replayBack(n = 1) {
+  if (!RP.on) return;
+  replayPause();
+  const lock = Math.max(0, ...pp.positions.map(p => p.openTime || 0), ...pp.history.map(h => h.closeTime || 0));
+  let moved = 0, blocked = false;
+  for (let i = 0; i < n && state.candles.length > 210; i++) {
+    const prev = state.candles[state.candles.length - 2];
+    if ((prev.time + tfSec(state.tf)) * 1000 - 1 < lock) { blocked = true; break; }
+    RP.future.unshift(state.candles.pop()); moved++;
+  }
+  if (moved) { RP.end = false; setAll(); replayHTF(); drawStrategies(); updateHeader(); renderPaper(); replayUI(); }
+  if (blocked) toast('Can\'t go back past your last paper trade. Use New start to replay from an earlier date.'), setTimeout(() => toast(''), 4000);
+  else if (!moved) toast('This is as far back as this replay goes. Use New start for an earlier date.'), setTimeout(() => toast(''), 4000);
+}
+$('rpBack').onclick = () => replayBack(1);
 $('rpSpeed').onchange = () => { if (RP.playing) { replayPause(); replayPlay(); } };
 $('rpRestart').onclick = () => { replayPause(); openReplayPicker(); };
 $('rpExit').onclick = exitReplay;
 document.addEventListener('keydown', e => {
   if (!RP.on || (e.target.closest && e.target.closest('input, select, textarea'))) return;
   if (e.key === 'ArrowRight' && e.shiftKey) { e.preventDefault(); replayPause(); replayStep(1); }
+  if (e.key === 'ArrowLeft' && e.shiftKey) { e.preventDefault(); replayBack(1); }
   if (e.key === ' ' && e.shiftKey) { e.preventDefault(); replayPlay(); }
 });
 
