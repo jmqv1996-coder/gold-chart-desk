@@ -353,6 +353,7 @@ body { overflow: hidden; }
     <button type="button" class="tbtn" id="alertBtn" aria-pressed="false" title="Buy/sell alerts"><span>Alerts off</span></button>
     <span class="tspace"></span>
     <button type="button" class="src loading" id="src" aria-expanded="false">Loading prices…</button>
+    <button type="button" class="tbtn icon" id="fsBtn" title="Full screen (F)" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
     <button type="button" class="tbtn icon" id="themeBtn" title="Light or dark"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.5 12.5A6.5 6.5 0 017.5 4.5a6.5 6.5 0 108 8z"/></svg></button>
   </header>
 
@@ -413,7 +414,7 @@ body { overflow: hidden; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 38 (Dec 1, 2026)</span>
+        <span id="appVer">App version 39 (Dec 1, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2686,6 +2687,16 @@ $('bottom').addEventListener('click', e => {
   if (e.target.closest('#bCollapse')) { ui2.closed = !ui2.closed; renderBottom(); }
 });
 renderBottom();
+// Full screen: the whole app fills the monitor (Esc or the button again to leave). Hidden where the browser can't do it (iPhone).
+const fsEl = document.documentElement;
+if (!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen)) $('fsBtn').hidden = true;
+function toggleFull() {
+  const on = document.fullscreenElement || document.webkitFullscreenElement;
+  try { if (on) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl); } catch (e) {}
+}
+$('fsBtn').onclick = toggleFull;
+document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; $('fsBtn').setAttribute('aria-pressed', on); $('fsBtn').title = on ? 'Exit full screen (Esc)' : 'Full screen (F)'; });
+document.addEventListener('keydown', e => { if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.closest && e.target.closest('input, select, textarea'))) toggleFull(); });
 $('themeBtn').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('gold-theme', t); } catch (e) {} };
 loadTimeframe(state.tf);
 </script>
