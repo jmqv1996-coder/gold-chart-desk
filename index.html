@@ -151,7 +151,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outl
 .pfield { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .pfield input { font: 14px var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; width: 100%; box-sizing: border-box; }
 .pwide { grid-column: 1 / -1; }
-.plinks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.plinks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px;  align-items: center; }
+.prrl { font-size: 12px; color: var(--muted); }
 .plinks button, .pmini { font: 12px var(--sans); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; cursor: pointer; }
 .pplace { grid-column: 1 / -1; font: 600 15px var(--sans); color: #fff; border: 0; border-radius: 8px; padding: 11px; cursor: pointer; }
 .pplace.buy { background: var(--up); } .pplace.sell { background: var(--down); }
@@ -449,7 +450,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 48 (Dec 2, 2026)</span>
+        <span id="appVer">App version 49 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -473,7 +474,7 @@ button.cday:disabled { cursor: default; }
           <label class="pfield">Lots (0.001 steps)<input id="pLots" type="number" step="0.001" min="0.001" inputmode="decimal"></label>
           <label class="pfield">Risk % per trade<input id="pRisk" type="number" step="0.1" min="0.1" max="20" inputmode="decimal"></label>
           <div class="pnote pwide" id="pRiskNote"></div>
-          <div class="plinks"><button type="button" id="pRR">Set TP at 1:4</button><button type="button" id="pUseSig" hidden></button></div>
+          <div class="plinks"><span class="prrl">Set TP at</span><button type="button" data-rr="2">1:2</button><button type="button" data-rr="3">1:3</button><button type="button" data-rr="4">1:4</button><button type="button" id="pUseSig" hidden></button></div>
           <button type="button" class="pplace buy" id="pPlace">Place BUY at market</button>
         </div>
         <div class="pmsg" id="pMsg" hidden></div>
@@ -2276,10 +2277,10 @@ $('paperPanel').addEventListener('click', e => {
   if (b.id === 'pBuy') { ui.side = 1; renderPaper(true); }
   if (b.id === 'pSell') { ui.side = -1; renderPaper(true); }
   if (b.id === 'pPlace') openPosition();
-  if (b.id === 'pRR') {
+  if (b.dataset.rr) {
     const px = livePx(), sl = parseFloat($('pSL').value);
     if (px == null || !sl) return paperMsg('Set the stop loss first.');
-    const entry = ui.side > 0 ? askBid(px).ask : askBid(px).bid, rr = (STRATEGIES.find(s => s.id === 'setup') || { params: {} }).params.rr || 4;
+    const entry = ui.side > 0 ? askBid(px).ask : askBid(px).bid, rr = +b.dataset.rr;
     $('pTP').value = (entry + (entry - sl) * rr).toFixed(2); renderPaper(true);
   }
   if (b.id === 'pUseSig') { const s = latestSignal(); if (s) { ui.side = s.dir; $('pSL').value = s.sl.toFixed(2); $('pTP').value = s.tp.toFixed(2); renderPaper(true); } }
