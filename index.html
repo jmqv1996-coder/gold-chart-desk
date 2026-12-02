@@ -270,6 +270,15 @@ body { overflow: hidden; }
 .bcollapse:hover { background: var(--hover); color: var(--fg); }
 .bottom.closed .bbody { display: none; } .bottom.closed .bcollapse { transform: rotate(180deg); } .bottom.closed .btabs { border-bottom: 0; }
 .bbody { height: 210px; overflow: auto; padding: 6px 10px; }
+.newshead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); padding: 2px 0 6px; }
+.newshead b { color: var(--fg); font-size: 13px; } .newshead label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; } #newsSrc { margin-left: auto; font-size: 11px; }
+.nrow { display: grid; grid-template-columns: 112px 64px 1fr auto; gap: 4px 10px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.nrow time { font: 12px var(--mono); color: var(--muted); } .nrow .imp { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .04em; }
+.nrow .imp.high { color: var(--down); } .nrow .imp.medium { color: var(--gold); } .nrow small { color: var(--muted); font: 11px var(--mono); white-space: nowrap; }
+.nrow.past { opacity: .5; } .nrow.soon { background: rgba(217,67,79,.08); }
+.newswidget { margin-top: 8px; height: 420px; } .newswidget:empty { display: none; }
+.newspill { font-size: 12px; } .newspill.soon { color: var(--down); border-color: var(--down); }
+@media (max-width: 900px) { .nrow { grid-template-columns: 96px 1fr auto; } .nrow .imp { display: none; } }
 .bottom .signals { background: none; border: 0; border-radius: 0; padding: 0; }
 .bottom .compare { border: 0; padding: 0; background: none; }
 .bnote { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
@@ -387,6 +396,7 @@ button.cday:disabled { cursor: default; }
     <button type="button" class="tbtn" id="stratBtn" aria-expanded="false" title="Strategies and settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15l4-5 3 3 4-6 3 4"/><path d="M3 3v14h14"/></svg><span>Strategies</span></button>
     <button type="button" class="tbtn" id="replayBtn" aria-pressed="false" title="Bar replay"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v5h5"/><path d="M4.6 12.5A6 6 0 104.8 7"/></svg><span>Replay</span></button>
     <button type="button" class="tbtn" id="alertBtn" aria-pressed="false" title="Buy/sell alerts"><span>Alerts off</span></button>
+    <button type="button" class="tbtn newspill" id="newsPill" hidden title="Next high-impact USD news"></button>
     <span class="tspace"></span>
     <button type="button" class="src loading" id="src" aria-expanded="false">Loading prices…</button>
     <button type="button" class="tbtn icon" id="fsBtn" title="Full screen (F)" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
@@ -437,6 +447,7 @@ button.cday:disabled { cursor: default; }
     <div class="btabs" role="tablist" aria-label="Panels">
       <button type="button" role="tab" data-btab="signals" aria-selected="true">Signals</button>
       <button type="button" role="tab" data-btab="backtest" aria-selected="false">Backtest</button>
+      <button type="button" role="tab" data-btab="news" aria-selected="false">News</button>
       <button type="button" role="tab" data-btab="help" aria-selected="false">Help</button>
       <span class="peek" id="peek"></span>
       <button type="button" class="bcollapse" id="bCollapse" title="Hide or show this panel" aria-expanded="true">▾</button>
@@ -449,10 +460,15 @@ button.cday:disabled { cursor: default; }
         <div class="compare" id="compare" hidden></div>
         <p class="bnote">Pick and tune strategies with the <b>Strategies</b> button at the top.</p>
       </div>
+      <div class="newspane" data-bpane="news" hidden>
+        <div class="newshead"><b>USD news this week</b><label><input type="checkbox" id="newsMed"> also medium impact</label><label><input type="checkbox" id="newsLines" checked> show on chart</label><span id="newsSrc"></span></div>
+        <div id="newsList"><div class="empty">Loading the calendar…</div></div>
+        <div class="newswidget" id="newsWidget"></div>
+      </div>
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 55 (Dec 2, 2026)</span>
+        <span id="appVer">App version 56 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1850,6 +1866,22 @@ function drawOverlay() {
     if (sg.text) { g.fillStyle = col; g.textBaseline = sg.textBelow ? 'top' : 'bottom'; g.fillText(sg.text, (x1 + x2) / 2, (yy + y2) / 2 + (sg.textBelow ? 3 : -3)); }
   }
   g.setLineDash([]);
+  // news: dashed vertical lines at upcoming / recent high-impact USD events
+  if (typeof NEWS !== 'undefined' && NEWS.lines && state.candles.length && !RP.on) {
+    const c = state.candles, last = c.length - 1, sec = tfSec(state.tf);
+    for (const ev of NEWS.events) {
+      if (!NEWS.show(ev)) continue;
+      const L = ev.t < c[0].time ? null : last + (ev.t - c[last].time) / sec;   // works for future times too
+      if (L == null || L < lo || L > hi + 40) continue;
+      const fl = Math.floor(L), xa = x(fl), xb = x(fl + 1); if (xa == null || xb == null) continue; // fractional logical -> interpolate
+      const xx = xa + (L - fl) * (xb - xa);
+      const col = css(ev.impact === 'High' ? '--down' : '--gold');
+      g.strokeStyle = col; g.globalAlpha = .7; g.lineWidth = 1; g.setLineDash([2, 4]);
+      g.beginPath(); g.moveTo(Math.round(xx) + .5, 0); g.lineTo(Math.round(xx) + .5, paneH); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      g.save(); g.translate(xx - 3, 6); g.rotate(Math.PI / 2); g.textAlign = 'left'; g.textBaseline = 'bottom'; g.fillStyle = col;
+      g.fillText(`USD ${ev.title}`.slice(0, 40), 0, 0); g.restore();
+    }
+  }
   const barGap = Math.max(4, (x(1) - x(0)) * 0.3);
   for (const lb of d.labels) {
     if (lb.index < lo || lb.index > hi) continue;
@@ -2854,7 +2886,57 @@ function handleAlerts(s, alerts, n) {
     if (alertState.ready && a.index >= n - 2) fireAlert(a);
   }
 }
+/* ---------- economic calendar (John 2026-12-02: news can ruin technical analysis) ----------
+   This week's USD events from the free Forex Factory weekly feed (refreshed at most once an hour, cached in this browser).
+   Shows: News tab list with countdown, a top-bar pill for the next high-impact event, dashed lines on the chart,
+   and a warning added to Buy/Sell alerts when high-impact news is within 30 minutes. The News tab also embeds
+   TradingView's economic calendar, which works even if the feed is blocked. */
+const NEWS = { events: [], at: 0, err: '', lines: true, med: false,
+  show(ev) { return ev.impact === 'High' || (this.med && ev.impact === 'Medium'); } };
+try { const s = JSON.parse(localStorage.getItem('gold-news-v1') || 'null'); if (s && Array.isArray(s.events)) Object.assign(NEWS, { events: s.events, at: s.at || 0 }); NEWS.lines = s ? s.lines !== false : true; NEWS.med = !!(s && s.med); } catch (e) {}
+function saveNews() { try { localStorage.setItem('gold-news-v1', JSON.stringify({ events: NEWS.events, at: NEWS.at, lines: NEWS.lines, med: NEWS.med })); } catch (e) {} }
+async function loadNews(force) {
+  if (!force && Date.now() - NEWS.at < 3600e3 && NEWS.events.length) return renderNews();
+  try {
+    const r = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const rows = await r.json();
+    NEWS.events = rows.filter(x => x.country === 'USD' && (x.impact === 'High' || x.impact === 'Medium'))
+      .map(x => ({ t: Math.round(Date.parse(x.date) / 1000), title: x.title, impact: x.impact, forecast: x.forecast || '', previous: x.previous || '' }))
+      .filter(x => x.t > 0).sort((a, b) => a.t - b.t);
+    NEWS.at = Date.now(); NEWS.err = ''; saveNews();
+  } catch (e) { NEWS.err = 'Calendar feed not reachable here (' + (e.message || e) + '). Use the TradingView calendar below.'; }
+  renderNews(); overlayDirty = true;
+}
+const newsSoon = (secAhead = 1800, secAfter = 900) => { const now = nowMs() / 1000; return NEWS.events.filter(ev => ev.impact === 'High' && ev.t - now <= secAhead && now - ev.t <= secAfter); };
+function fmtIn(sec) { const m = Math.round(Math.abs(sec) / 60), h = Math.floor(m / 60), d = Math.floor(h / 24); return d ? `${d}d ${h % 24}h` : h ? `${h}h ${m % 60}m` : `${m}m`; }
+function renderNews() {
+  const now = Date.now() / 1000, list = NEWS.events.filter(ev => NEWS.show(ev));
+  $('newsSrc').textContent = NEWS.err || (NEWS.at ? `Forex Factory feed · updated ${new Date(NEWS.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '');
+  $('newsList').innerHTML = list.length ? list.map(ev => {
+    const d = ev.t - now, cls = d < -1800 ? 'past' : (ev.impact === 'High' && d < 1800) ? 'soon' : '';
+    const when = new Date(ev.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    return `<div class="nrow ${cls}"><time>${when}</time><span class="imp ${ev.impact.toLowerCase()}">${ev.impact}</span><span>${sxEsc(ev.title)}${ev.forecast || ev.previous ? ` <small>f ${sxEsc(ev.forecast || '–')} · p ${sxEsc(ev.previous || '–')}</small>` : ''}</span><small>${d > 0 ? 'in ' + fmtIn(d) : fmtIn(d) + ' ago'}</small></div>`;
+  }).join('') : `<div class="empty">${NEWS.err ? 'No calendar data from the feed.' : 'No USD events left this week.'}</div>`;
+  const next = NEWS.events.find(ev => ev.impact === 'High' && ev.t > now - 900);
+  const pill = $('newsPill'); pill.hidden = !next;
+  if (next) { const d = next.t - now; pill.textContent = d > 0 ? `News ${fmtIn(d)}: ${next.title}` : `News now: ${next.title}`; pill.classList.toggle('soon', d < 1800); pill.title = `Next high-impact USD news: ${next.title}, ${new Date(next.t * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`; }
+  $('newsMed').checked = NEWS.med; $('newsLines').checked = NEWS.lines;
+}
+function loadNewsWidget() {   // TradingView economic calendar (USD, medium + high impact)
+  const box = $('newsWidget'); if (box.dataset.done) return; box.dataset.done = '1';
+  const wrap = document.createElement('div'); wrap.className = 'tradingview-widget-container'; wrap.style.height = '100%';
+  const inner = document.createElement('div'); inner.className = 'tradingview-widget-container__widget'; wrap.appendChild(inner);
+  const sc = document.createElement('script'); sc.src = 'https://s3.tradingview.com/external-embedding/embed-widget-events.js'; sc.async = true;
+  sc.textContent = JSON.stringify({ colorTheme: document.documentElement.dataset.theme === 'light' ? 'light' : 'dark', isTransparent: true, width: '100%', height: '100%', locale: 'en', importanceFilter: '0,1', countryFilter: 'us' });
+  wrap.appendChild(sc); box.appendChild(wrap);
+}
+$('newsMed').onchange = e => { NEWS.med = e.target.checked; saveNews(); renderNews(); overlayDirty = true; };
+$('newsLines').onchange = e => { NEWS.lines = e.target.checked; saveNews(); overlayDirty = true; };
+$('newsPill').onclick = () => { ui2.tab = 'news'; ui2.closed = false; renderBottom(); };
+setInterval(() => { renderNews(); loadNews(false); }, 60e3);
 function fireAlert(a) {
+  if (/^(1m|5m|15m|30m|1h|4h|1d: )?(BUY|SELL)|(BUY|SELL) now/.test(a.text)) { const n = newsSoon(); if (n.length) a = { ...a, text: a.text + ` · ⚠ HIGH-IMPACT NEWS: ${n[0].title} ${n[0].t * 1000 > nowMs() ? 'in ' + fmtIn(n[0].t - nowMs() / 1000) : 'just out'}. Consider waiting.` }; }
   const side = /buy/i.test(a.text) ? 'buy' : /sell/i.test(a.text) ? 'sell' : '';
   const box = $('signal'); box.className = 'signal ' + side; box.hidden = false;
   const m = a.text.match(/^(1m|5m|15m|30m|1h|4h|1d): /), tfl = m ? m[1] : state.tf, txt = m ? a.text.slice(m[0].length) : a.text;
@@ -3120,6 +3202,7 @@ try { Object.assign(ui2, JSON.parse(localStorage.getItem('gold-ui-v1') || '{}'))
 function renderBottom() {
   document.querySelectorAll('#bottom [data-btab]').forEach(b => b.setAttribute('aria-selected', b.dataset.btab === ui2.tab));
   document.querySelectorAll('#bottom [data-bpane]').forEach(p => p.hidden = p.dataset.bpane !== ui2.tab);
+  if (ui2.tab === 'news') { renderNews(); loadNewsWidget(); }
   $('app').classList.toggle('noside', !!ui2.noSide); $('sideTog').title = $('sideTog').ariaLabel = ui2.noSide ? 'Show trading panel' : 'Hide trading panel';
   $('bottom').classList.toggle('closed', ui2.closed); $('bCollapse').setAttribute('aria-expanded', !ui2.closed);
   try { localStorage.setItem('gold-ui-v1', JSON.stringify(ui2)); } catch (e) {}
@@ -3130,6 +3213,7 @@ $('bottom').addEventListener('click', e => {
 });
 $('sideTog').onclick = () => { ui2.noSide = !ui2.noSide; renderBottom(); };
 renderBottom();
+loadNews(false);
 // Full screen: the whole app fills the monitor (Esc or the button again to leave). Hidden where the browser can't do it (iPhone).
 const fsEl = document.documentElement;
 if (!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen)) $('fsBtn').hidden = true;
