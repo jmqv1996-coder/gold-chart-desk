@@ -450,7 +450,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 51 (Dec 2, 2026)</span>
+        <span id="appVer">App version 52 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1427,7 +1427,11 @@ registerStrategy({
         if (hitTP) { t.exit = m; t.result = rr; break; }
         if (trailing) {                    // after +trailAfter R, trail the stop trailAtr x ATR behind the best price
           best = t.dir > 0 ? Math.max(best, q.high) : Math.min(best, q.low);
-          if ((best - entry) * t.dir >= (+p.trailAfter || 2) * risk) { const nt = best - t.dir * (+p.trailAtr || 3) * a; if ((nt - cur) * t.dir > 0) cur = nt; }
+          if ((best - entry) * t.dir >= (+p.trailAfter || 2) * risk) {
+            const nt = best - t.dir * (+p.trailAtr || 3) * a;
+            if (!t.trailing) { t.trailing = true; alerts.push({ key: `tl-trail-${k.time}-${t.dir}`, index: m, text: `${t.dir > 0 ? 'Buy' : 'Sell'} (trendline ${g.from}) is +${p.trailAfter || 2}R: start trailing. Move the stop to ${f((nt - cur) * t.dir > 0 ? nt : cur)} and keep it ${p.trailAtr || 3} ATR (${f((+p.trailAtr || 3) * a)}) behind the best price` }); }
+            if ((nt - cur) * t.dir > 0) cur = nt;
+          }
         }
       }
       t.stopNow = cur; if (trailing) t.tp = null;
@@ -1572,6 +1576,33 @@ registerStrategy({
   },
 });
 
+// ---------- Auto trendlines on the other timeframe (John 2026-12-02: alerts for 1h AND 4h) ----------
+// Runs the same trendline settings on the other timeframe (4h chart -> 1h, other charts -> 4h), puts its arrows on
+// this chart ("Buy 1h TL") and sounds its alerts, so one open chart covers both timeframes.
+registerStrategy({
+  id: 'tlmtf', name: 'Auto trendlines', tag: 'other timeframe', enabledByDefault: true,
+  params: { otherTF: 'auto' },
+  choices: { otherTF: ['auto', '1h', '4h', 'off'] },
+  paramLabels: { otherTF: 'also signal from' },
+  compute(c, p, ctx) {
+    const key = mtfKey(ctx.tf, p.otherTF), base = STRATEGIES.find(s => s.id === 'tline');
+    if (!key || !base || !base.enabled) return { markers: [], summary: 'Off' };
+    const H = state.htf[key];
+    if (!H || !H.length) return { markers: [], summary: state.feed && state.feed.kind === 'sample' ? 'Needs real prices' : `Loading ${key} trendlines…` };
+    const r = base.compute(H, base.params, { ...ctx, tf: key }), ks = tfSec(key);
+    const mapIdx = T => { let lo = 0, hi = c.length - 1, res = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (c[m].time <= T) { res = m; lo = m + 1; } else hi = m - 1; } return res; };
+    const at = i => mapIdx(H[i].time + ks - 1);
+    const conv = t => ({ ...t, sigTime: H[t.fill].time, fill: at(t.fill), exit: t.exit != null ? at(t.exit) : undefined, from: `${key} ${t.from}` });
+    const trades = r.tradeList.trades.map(conv).filter(t => t.fill >= 0 && t.exit >= 0);
+    const opens = r.tradeList.opens.map(conv).filter(t => t.fill >= 0);
+    const markers = [...trades, ...opens].map(t => ({ index: t.fill, side: t.dir > 0 ? 'buy' : 'sell', text: `${t.dir > 0 ? 'Buy' : 'Sell'} ${key} TL` }));
+    const alerts = (r.alerts || []).map(a => ({ ...a, key: key + ':' + a.key, index: at(Math.min(a.index, H.length - 1)), text: `${key}: ${a.text}` })).filter(a => a.index >= 0);
+    const st = r.stats;
+    const summary = `${opens.length ? opens.map(t => `in a ${t.dir > 0 ? 'BUY' : 'SELL'} (${t.from}) from ${t.entry.toFixed(2)}`).join(' · ') : `No open ${key} trendline trade`} · ${key} backtest: ${st.trades} trades, win ${(st.winRate * 100).toFixed(0)}%, net ${st.netR >= 0 ? '+' : ''}${st.netR.toFixed(1)}R`;
+    return { markers, alerts, summary, stats: st, tradeList: { trades, opens, pendings: [] } };
+  },
+});
+
 /* ============================================================
    3. CHART
    ============================================================ */
@@ -1694,7 +1725,7 @@ function renderSignals() {
   const list = $('sigList'); list.textContent = '';
   if (!rows.length) {
     const d = document.createElement('div'); d.className = 'empty';
-    d.textContent = STRATEGIES.some(x => (x.id === 'setup' || x.id === 'tline') && x.enabled) ? 'No Buy/Sell signals on these candles yet. Try another timeframe.' : 'Buy/Sell signals are switched off, so the chart shows market structure only (ChoCH and BOS). Turn them back on with the switch under Strategies.';
+    d.textContent = STRATEGIES.some(x => (x.id === 'setup' || x.id === 'tline' || x.id === 'tlmtf') && x.enabled) ? 'No Buy/Sell signals on these candles yet. Try another timeframe.' : 'Buy/Sell signals are switched off, so the chart shows market structure only (ChoCH and BOS). Turn them back on with the switch under Strategies.';
     list.appendChild(d); return;
   }
   for (const r of rows.slice(0, 12)) {
@@ -1742,7 +1773,9 @@ async function loadHTF(force) {
   if (!state.feed || state.feed.kind === 'sample') return;
   const keys = [...new Set(STRATEGIES.map(s => s.params.htf).filter(k => k && k !== 'off' && tfSec(k) > tfSec(state.tf)))];
   const mt = STRATEGIES.find(s => s.id === 'mtf'), mk = mt && mt.enabled ? mtfKey(state.tf, mt.params.otherTF) : null;
+  const tm = STRATEGIES.find(s => s.id === 'tlmtf'), tk = tm && tm.enabled && STRATEGIES.find(s => s.id === 'tline').enabled ? mtfKey(state.tf, tm.params.otherTF) : null;
   if (mk && !keys.includes(mk)) keys.push(mk);   // second timeframe for "Your rules" signals (can be lower than the chart)
+  if (tk && !keys.includes(tk)) keys.push(tk);   // second timeframe for auto trendline signals
   if (!keys.length || (!force && Date.now() - state.htfAt < ((state.feed && state.feed.htfEveryMs) || 60000) && keys.every(k => state.htf[k]))) return;
   state.htfAt = Date.now();
   for (const k of keys) { try { state.htf[k] = await state.feed.history(k); } catch (e) { console.warn('HTF load failed', e); } }
@@ -2437,7 +2470,9 @@ async function snapRange() { const a = await snapAll(state.tf); return a.length 
 function replayKeys() {
   const keys = [...new Set(STRATEGIES.map(s => s.params.htf).filter(k => k && k !== 'off' && tfSec(k) > tfSec(state.tf)))];
   const mt = STRATEGIES.find(s => s.id === 'mtf'), mk = mt && mt.enabled ? mtfKey(state.tf, mt.params.otherTF) : null;
+  const tm = STRATEGIES.find(s => s.id === 'tlmtf'), tk = tm && tm.enabled && STRATEGIES.find(s => s.id === 'tline').enabled ? mtfKey(state.tf, tm.params.otherTF) : null;
   if (mk && !keys.includes(mk)) keys.push(mk);
+  if (tk && !keys.includes(tk)) keys.push(tk);
   return keys;
 }
 // Other-timeframe candles, cut at the replay time (a candle that hasn't closed yet is dropped by the strategy itself).
@@ -2671,8 +2706,14 @@ function beep(freq) {
     o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.22);
   });
 }
+async function alertsAudioOn() { try { alertState.audio = alertState.audio || new (window.AudioContext || window.webkitAudioContext)(); await alertState.audio.resume(); } catch (e) {} }
+function alertsLabel() { $('alertBtn').setAttribute('aria-pressed', alertState.on); $('alertBtn').innerHTML = '<span>' + (alertState.on ? 'Alerts on' : 'Alerts off') + '</span>'; }
+try { if (localStorage.getItem('gold-alerts-on') === '1') { alertState.on = true; alertsLabel(); $('alertBtn').title = 'Alerts on (sound starts after your first tap or key press)';
+  const unlock = () => { alertsAudioOn(); $('alertBtn').title = 'Alerts on: sound'; removeEventListener('pointerdown', unlock, true); removeEventListener('keydown', unlock, true); };
+  addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true); } } catch (e) {}
 $('alertBtn').onclick = async () => {
   alertState.on = !alertState.on;
+  try { localStorage.setItem('gold-alerts-on', alertState.on ? '1' : '0'); } catch (e) {}
   $('alertBtn').setAttribute('aria-pressed', alertState.on);
   $('alertBtn').innerHTML = '<span>' + (alertState.on ? 'Alerts on' : 'Alerts off') + '</span>'; $('alertBtn').title = alertState.on ? 'Alerts on: sound' : 'Turn on buy/sell alerts';
   if (!alertState.on) return;
@@ -2775,9 +2816,9 @@ TIMEFRAMES.forEach(t => {
 // The other test strategies stay in the code (switched off) but are no longer shown.
 const SX = {
   setup: STRATEGIES.find(s => s.id === 'setup'), mtf: STRATEGIES.find(s => s.id === 'mtf'), ms: STRATEGIES.find(s => s.id === 'structure'),
-  tl: STRATEGIES.find(s => s.id === 'tline'),
+  tl: STRATEGIES.find(s => s.id === 'tline'), tlm: STRATEGIES.find(s => s.id === 'tlmtf'),
 };
-const SX_DEFAULTS = { setup: structuredClone(SX.setup.params), mtf: structuredClone(SX.mtf.params), ms: structuredClone(SX.ms.params), msOn: SX.ms.enabled, tl: structuredClone(SX.tl.params), tlOn: SX.tl.enabled };
+const SX_DEFAULTS = { setup: structuredClone(SX.setup.params), mtf: structuredClone(SX.mtf.params), ms: structuredClone(SX.ms.params), msOn: SX.ms.enabled, tl: structuredClone(SX.tl.params), tlOn: SX.tl.enabled, tlm: structuredClone(SX.tlm.params) };
 const TL_ROWS = [
   ['tl', 'enter', 'Trade on', 'Break: price closes through the line on the 3rd touch. Bounce: it touches and turns away. Breaks tested much better.'],
   ['tl', 'exit', 'Exit', 'Trail (best in tests): no fixed target. Once the trade is +2R, keep the stop 3 ATR behind the best price. Fixed TP uses the reward below.'],
@@ -2785,6 +2826,7 @@ const TL_ROWS = [
   ['tl', 'trend', 'Trend filter', 'Buy only above the 200 EMA, sell only below it.'],
   ['tl', 'align', 'Trend aligned', 'Also needs the 50 EMA above the 200 EMA for buys (below for sells).'],
   ['tl', 'strongClose', 'Strong close', 'The break candle must close in its top 30% (buy) or bottom 30% (sell).'],
+  ['tlm', 'otherTF', 'Also signal from', 'Adds the other timeframe\'s trendline Buy/Sell arrows and alerts (4h chart: 1h, other charts: 4h).'],
   ['tl', 'showLines', 'Show trendlines', 'Gold = live lines now. Grey = lines that gave a past trade.'],
 ];
 const SX_GROUPS = [
@@ -2870,13 +2912,13 @@ $('strats').addEventListener('click', e => {
   if (e.target.closest('#sxReset')) {
     Object.assign(SX.setup.params, structuredClone(SX_DEFAULTS.setup)); Object.assign(SX.mtf.params, structuredClone(SX_DEFAULTS.mtf)); Object.assign(SX.ms.params, structuredClone(SX_DEFAULTS.ms));
     SX.setup.enabled = false; SX.mtf.enabled = false; SX.ms.enabled = SX_DEFAULTS.msOn;
-    Object.assign(SX.tl.params, structuredClone(SX_DEFAULTS.tl)); SX.tl.enabled = SX_DEFAULTS.tlOn; return sxApply();
+    Object.assign(SX.tl.params, structuredClone(SX_DEFAULTS.tl)); SX.tl.enabled = SX_DEFAULTS.tlOn; Object.assign(SX.tlm.params, structuredClone(SX_DEFAULTS.tlm)); return sxApply();
   }
   const b = e.target.closest('button[data-sx]'); if (!b) return;
   const key = b.dataset.sx;
   if (key === 'setupOn') { SX.setup.enabled = !SX.setup.enabled; SX.mtf.enabled = SX.setup.enabled; return sxApply(); }
   if (key === 'msOn') { SX.ms.enabled = !SX.ms.enabled; return sxApply(); }
-  if (key === 'tlOn') { SX.tl.enabled = !SX.tl.enabled; return sxApply(); }
+  if (key === 'tlOn') { SX.tl.enabled = !SX.tl.enabled; SX.tlm.enabled = SX.tl.enabled; return sxApply(); }
   const [sk, k] = key.split('.'), s = SX[sk];
   if (typeof s.params[k] === 'boolean') s.params[k] = !s.params[k]; else s.params[k] = b.dataset.val;
   sxApply();
