@@ -472,7 +472,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 61 (Dec 2, 2026)</span>
+        <span id="appVer">App version 62 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -510,6 +510,7 @@ button.cday:disabled { cursor: default; }
         <div class="psettings">
           <label>Spread ($)<input id="pSpread" type="number" step="0.01" min="0" inputmode="decimal"></label>
           <label>Starting balance ($)<input id="pStart" type="number" step="100" min="10" inputmode="decimal"></label>
+          <label title="Added to the balance at the end of every month (0 = off)">Monthly deposit ($)<input id="pDep" type="number" step="50" min="0" inputmode="decimal"></label>
           <button type="button" class="pmini" id="pReset">Reset account</button>
         </div>
       </div>
@@ -2543,8 +2544,26 @@ function trailStop(p, upto) {
   }
   return { hit: null, cur };
 }
+// Monthly deposit (John 2026-12-02: add $500 at every month end, so the 1% risk grows with the account).
+// Credited once per month that has ended (local time), also for months that passed while the app was closed, and in replay.
+const monthIdx = ms => { const d = new Date(ms); return d.getFullYear() * 12 + d.getMonth(); };
+const depositsTotal = () => (pp.deposits || []).reduce((s, x) => s + x.amount, 0);
+function applyDeposits() {
+  if (pp.dep == null) pp.dep = 500;
+  if (!Array.isArray(pp.deposits)) pp.deposits = [];
+  const now = monthIdx(nowMs());
+  if (pp.depMonth == null || !(pp.dep > 0) || pp.depMonth > now) { if (pp.depMonth !== now) { pp.depMonth = now; savePaper(); } return; }
+  let added = 0;
+  while (pp.depMonth < now) {
+    pp.depMonth++;
+    const t = new Date(Math.floor(pp.depMonth / 12), pp.depMonth % 12, 1).getTime() - 1;   // last moment of the month that ended
+    pp.balance = Math.round((pp.balance + pp.dep) * 100) / 100; pp.deposits.push({ time: t, amount: pp.dep }); added += pp.dep;
+  }
+  if (added) { savePaper(); paperMsg(`Month end: ${usd(added)} deposited. Balance ${usd(pp.balance)}.`); }
+}
 // Stop / target check: every candle that started after the trade opened (catches hits while the app was closed), then the live price.
 function paperCheck() {
+  applyDeposits();
   autoTrade();
   const px = livePx();
   if (px != null && pp.orders.length) checkOrders(px);
@@ -2594,7 +2613,7 @@ function renderPaper(soft) {
   const openPnl = live ? pp.positions.reduce((s, p) => s + pnlOf(p, px), 0) : 0;
   const today = pp.history.filter(h => dayKey(h.closeTime) === dayKey(nowMs())).reduce((s, h) => s + h.pnl, 0);
   $('paperPeek').textContent = `${RP.on ? 'Replay account · ' : ''}Balance ${usd(pp.balance)} · Open ${pp.positions.length} · Today ${money(today)}`;
-  $('pAcct').innerHTML = [['Balance', usd(pp.balance)], ['Equity', usd(pp.balance + openPnl)], ['Open P&L', money(openPnl), openPnl], ['Today', money(today), today], ['Since start', money(pp.balance - pp.start), pp.balance - pp.start]]
+  $('pAcct').innerHTML = [['Balance', usd(pp.balance)], ['Equity', usd(pp.balance + openPnl)], ['Open P&L', money(openPnl), openPnl], ['Today', money(today), today], ['Trading profit', money(pp.balance - pp.start - depositsTotal()), pp.balance - pp.start - depositsTotal()]]
     .map(([k, v, s]) => `<div><span>${k}</span><b class="${s > 0 ? 'up' : s < 0 ? 'down' : ''}">${v}</b></div>`).join('');
   document.querySelectorAll('#paperPanel [data-ptab]').forEach(b => b.setAttribute('aria-selected', b.dataset.ptab === ui.tab));
   $('pTrade').hidden = ui.tab !== 'trade'; $('pCal').hidden = ui.tab !== 'cal'; $('pHist').hidden = ui.tab !== 'hist';
@@ -2618,6 +2637,7 @@ function renderPaper(soft) {
   $('pRiskNote').textContent = sl && entry ? `Risk ${usd(Math.abs(entry - sl) * lots * OZ)} (${(Math.abs(entry - sl) * lots * OZ / pp.balance * 100).toFixed(1)}% of balance)` : 'Set a stop loss to size the trade from your risk %.';
   $('pMsg').textContent = ui.msg; $('pMsg').hidden = !ui.msg;
   $('pAuto').checked = !!pp.auto; $('pAuto').disabled = !live;
+  if (document.activeElement !== $('pDep')) $('pDep').value = pp.dep ?? 500;
   // signal shortcut
   const sig = latestSignal();
   $('pUseSig').hidden = !sig; if (sig) $('pUseSig').textContent = `Use signal: ${sig.dir > 0 ? 'Buy' : 'Sell'} ${state.tf} ${sig.from}, rule stop ${fmt(sig.sl)}`;
@@ -2649,7 +2669,7 @@ function latestSignal() {   // a fresh signal (last few candles) from your rules
 let histKey = '';
 function renderHistory() {
   // Only redraw when the history changed, and keep the scroll position (the panel refreshes every 2 seconds)
-  const last = pp.history[pp.history.length - 1], key = [pp.history.length, last && last.id, last && last.closeTime, pp.balance, pp.start, RP.on].join('|');
+  const last = pp.history[pp.history.length - 1], key = [pp.history.length, last && last.id, last && last.closeTime, pp.balance, pp.start, RP.on, (pp.deposits || []).length].join('|');
   if (key === histKey && $('pHist').firstChild) return;
   histKey = key;
   const old = $('pHist').querySelector('.pscroll'), sx = old ? old.scrollLeft : 0, sy = old ? old.scrollTop : 0, wy = $('pHist').scrollTop;
@@ -2660,7 +2680,7 @@ function renderHistoryNow() {
   const h = pp.history.slice().reverse().slice(0, 100);
   const w = pp.history.filter(x => x.pnl > 0).length, n = pp.history.length;
   const totR = pp.history.reduce((s, x) => s + (x.r || 0), 0);
-  $('pHist').innerHTML = `<div class="psum">${n} closed trades · ${n ? Math.round(w / n * 100) : 0}% won · net ${money(pp.balance - pp.start)}${n ? ` · ${totR >= 0 ? '+' : ''}${totR.toFixed(1)}R` : ''}</div>`
+  $('pHist').innerHTML = `<div class="psum">${n} closed trades · ${n ? Math.round(w / n * 100) : 0}% won · trading profit ${money(pp.balance - pp.start - depositsTotal())}${(pp.deposits || []).length ? ` · deposits ${usd(depositsTotal())} (${pp.deposits.length} months)` : ''}${n ? ` · ${totR >= 0 ? '+' : ''}${totR.toFixed(1)}R` : ''}</div>`
     + (h.length ? `<div class="pscroll"><table class="ptable"><thead><tr><th>Closed</th><th>Side</th><th>Lots</th><th>Entry</th><th>Exit</th><th>Why</th><th>R</th><th>P&L</th></tr></thead><tbody>`
       + h.map(x => `<tr><td>${new Date(x.closeTime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td><td class="${x.dir > 0 ? 'up' : 'down'}">${x.dir > 0 ? 'Buy' : 'Sell'}</td><td>${x.lots.toFixed(3)}</td><td>${fmt(x.entry)}</td><td>${fmt(x.exit)}</td><td>${x.reason}</td><td>${x.r == null ? '–' : (x.r >= 0 ? '+' : '') + x.r.toFixed(1)}</td><td class="${x.pnl > 0 ? 'up' : x.pnl < 0 ? 'down' : ''}">${money(x.pnl)}</td></tr>`).join('')
       + '</tbody></table></div>' : '<div class="empty">Closed trades appear here.</div>');
@@ -2723,14 +2743,15 @@ $('paperPanel').addEventListener('click', e => {
   if (b.id === 'pReset') {
     if (ui.resetArm > Date.now()) {
       const start = Math.max(10, parseFloat($('pStart').value) || pp.start);
-      Object.assign(pp, { start, balance: start, positions: [], orders: [], history: [] }); ui.resetArm = 0; savePaper(); paperMsg(`Account reset to ${usd(start)}.`);
+      Object.assign(pp, { start, balance: start, positions: [], orders: [], history: [], deposits: [], depMonth: monthIdx(nowMs()) }); ui.resetArm = 0; savePaper(); paperMsg(`Account reset to ${usd(start)}.`);
     } else { ui.resetArm = Date.now() + 3000; renderPaper(true); setTimeout(() => renderPaper(true), 3100); }
   }
 });
 $('pSL').addEventListener('input', () => renderPaper(true));
 $('pPrice').addEventListener('input', () => renderPaper(true));
 $('pLots').addEventListener('input', () => { ui.lotsManual = !!$('pLots').value; renderPaper(true); });
-$('pRisk').value = pp.riskPct; $('pSpread').value = pp.spread; $('pStart').value = pp.start;
+$('pRisk').value = pp.riskPct; $('pSpread').value = pp.spread; $('pStart').value = pp.start; $('pDep').value = pp.dep ?? 500;
+$('pDep').addEventListener('change', e => { const v = parseFloat(e.target.value); if (v >= 0 && v <= 1e6) { pp.dep = v; pp.depMonth = monthIdx(nowMs()); savePaper(); paperMsg(v > 0 ? `${usd(v)} will be added at the end of every month.` : 'Monthly deposit off.'); } });
 $('pRisk').addEventListener('change', e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 20) { pp.riskPct = v; savePaper(); } renderPaper(true); });
 $('pSpread').addEventListener('change', e => { const v = parseFloat(e.target.value); if (v >= 0 && v <= 10) { pp.spread = v; savePaper(); } renderPaper(true); });
 setInterval(paperCheck, 2000);
