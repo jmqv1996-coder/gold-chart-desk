@@ -151,6 +151,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--gold); outl
 .pfield { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
 .pfield input { font: 14px var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 8px; width: 100%; box-sizing: border-box; }
 .pwide { grid-column: 1 / -1; }
+.potype { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .potype small { font-size: 11px; color: var(--muted); flex: 1; min-width: 140px; }
+.potype .seg button { font-size: 13px; padding: 5px 14px; }
 .plinks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px;  align-items: center; }
 .prrl { font-size: 12px; color: var(--muted); }
 .plinks button, .pmini { font: 12px var(--sans); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 5px 11px; cursor: pointer; }
@@ -450,7 +452,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 52 (Dec 2, 2026)</span>
+        <span id="appVer">App version 53 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -469,6 +471,8 @@ button.cday:disabled { cursor: default; }
         <div class="pticket">
           <button type="button" class="pside" id="pBuy">Buy</button>
           <button type="button" class="pside" id="pSell">Sell</button>
+          <div class="pwide potype"><span class="seg" role="radiogroup" aria-label="Order type"><button type="button" role="radio" data-otype="market">Market</button><button type="button" role="radio" data-otype="limit">Limit</button><button type="button" role="radio" data-otype="stop">Stop</button></span><small id="pOtypeHelp"></small></div>
+          <label class="pfield pwide" id="pPriceWrap" hidden>Order price<input id="pPrice" type="number" step="0.01" inputmode="decimal" placeholder="price"></label>
           <label class="pfield">Stop loss<input id="pSL" type="number" step="0.01" inputmode="decimal" placeholder="price"></label>
           <label class="pfield">Take profit<input id="pTP" type="number" step="0.01" inputmode="decimal" placeholder="optional"></label>
           <label class="pfield">Lots (0.001 steps)<input id="pLots" type="number" step="0.001" min="0.001" inputmode="decimal"></label>
@@ -480,6 +484,8 @@ button.cday:disabled { cursor: default; }
         <div class="pmsg" id="pMsg" hidden></div>
         <h3 class="ph3">Open trades</h3>
         <div id="pPos"></div>
+        <h3 class="ph3" id="pOrdH" hidden>Pending orders</h3>
+        <div id="pOrd"></div>
         <div class="psettings">
           <label>Spread ($)<input id="pSpread" type="number" step="0.01" min="0" inputmode="decimal"></label>
           <label>Starting balance ($)<input id="pStart" type="number" step="100" min="10" inputmode="decimal"></label>
@@ -2238,19 +2244,20 @@ new MutationObserver(() => { dr.dirty = true; renderDrawBar(); }).observe(docume
    ============================================================ */
 const RP = { on: false, real: null, future: [], htfAll: {}, fetching: false, end: false, timer: null, playing: false, startMs: 0 };
 const PAPER_KEY = 'gold-paper-v1', OZ = 100, LOT_STEP = 0.001; // John: allow 0.001 lot so $2,000 can risk exactly 1%
-const pp = { start: 2000, balance: 2000, riskPct: 1, spread: 0.3, positions: [], history: [], seq: 1 };
+const pp = { start: 2000, balance: 2000, riskPct: 1, spread: 0.3, positions: [], orders: [], history: [], seq: 1 };
 try { const s = JSON.parse(localStorage.getItem(PAPER_KEY) || 'null'); if (s && typeof s.balance === 'number') Object.assign(pp, s); } catch (e) {}
 const paperKey = () => (RP.on) ? 'gold-paper-replay-v1' : PAPER_KEY; // replay has its own practice account
 function savePaper() { try { localStorage.setItem(paperKey(), JSON.stringify(pp)); } catch (e) {} }
 function loadPaperAccount() {
-  const fresh = { start: 2000, balance: 2000, riskPct: pp.riskPct, spread: pp.spread, positions: [], history: [], seq: 1 };
+  const fresh = { start: 2000, balance: 2000, riskPct: pp.riskPct, spread: pp.spread, positions: [], orders: [], history: [], seq: 1 };
   let s = null; try { s = JSON.parse(localStorage.getItem(paperKey()) || 'null'); } catch (e) {}
   for (const k of Object.keys(pp)) delete pp[k];
   Object.assign(pp, fresh, s && typeof s.balance === 'number' ? s : {}); pLineKey = '#'; ui.cal = null; ui.calManual = false; ui.calDay = null;
 }
 // In replay, "now" is the close of the last replayed candle; otherwise the real clock.
 const nowMs = () => (RP.on && state.candles.length) ? (state.candles[state.candles.length - 1].time + tfSec(state.tf)) * 1000 - 1 : Date.now();
-const ui = { tab: 'trade', side: 1, lotsManual: false, cal: null, resetArm: 0, msg: '' };
+if (!Array.isArray(pp.orders)) pp.orders = [];
+const ui = { tab: 'trade', side: 1, otype: 'market', lotsManual: false, cal: null, resetArm: 0, msg: '' };
 const money = v => (v < 0 ? '-' : v > 0 ? '+' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd = v => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const livePx = () => state.feed && (state.feed.kind === 'live' || state.feed.kind === 'replay') && state.candles.length ? state.candles[state.candles.length - 1].close : null;
@@ -2262,7 +2269,60 @@ function lotsFor(entry, sl) {
   const dist = Math.abs(entry - sl); if (!(dist > 0)) return LOT_STEP;
   return Math.max(LOT_STEP, Math.floor(pp.balance * pp.riskPct / 100 / (dist * OZ) / LOT_STEP) * LOT_STEP);
 }
+// Limit / stop orders (John 2026-12-02). Buy limit: below the ask, fills when the ask comes down to it.
+// Buy stop: above the ask, fills when the ask rises to it. Sell limit: above the bid. Sell stop: below the bid.
+const OTYPE_NAME = (dir, t) => `${dir > 0 ? 'Buy' : 'Sell'} ${t}`;
+function ticketEntry(px) {   // the entry price the ticket is about: order price for limit/stop, else ask/bid now
+  if (ui.otype !== 'market') { const v = parseFloat($('pPrice').value); return v > 0 ? v : null; }
+  return px == null ? null : (ui.side > 0 ? askBid(px).ask : askBid(px).bid);
+}
+function placeOrder() {
+  const px = livePx(); if (px == null) return;
+  const dir = ui.side, type = ui.otype, price = Math.round(parseFloat($('pPrice').value) * 100) / 100;
+  if (!(price > 0)) return paperMsg('Type the order price first.');
+  const { ask, bid } = askBid(px), ref = dir > 0 ? ask : bid, above = price > ref;
+  const wantAbove = (dir > 0) === (type === 'stop');   // buy stop & sell limit sit above; buy limit & sell stop below
+  if (above !== wantAbove || price === ref) return paperMsg(`A ${OTYPE_NAME(dir, type).toLowerCase()} must be ${wantAbove ? 'above' : 'below'} the ${dir > 0 ? 'ask' : 'bid'} (${fmt(ref)}). ${wantAbove ? 'Below' : 'Above'} it, use a ${OTYPE_NAME(dir, type === 'limit' ? 'stop' : 'limit').toLowerCase()}.`);
+  const sl = parseFloat($('pSL').value), tp = parseFloat($('pTP').value);
+  if (sl && (sl - price) * dir >= 0) return paperMsg(`Stop loss must be ${dir > 0 ? 'below' : 'above'} the order price (${fmt(price)}).`);
+  if (tp && (tp - price) * dir <= 0) return paperMsg(`Take profit must be ${dir > 0 ? 'above' : 'below'} the order price (${fmt(price)}).`);
+  const lots = Math.max(LOT_STEP, Math.round((parseFloat($('pLots').value) || (sl ? lotsFor(price, sl) : LOT_STEP)) * 1000) / 1000);
+  pp.orders.push({ id: pp.seq++, dir, type, price, lots, sl: sl || null, tp: tp || null, placeTime: nowMs(), tf: state.tf });
+  savePaper();
+  paperMsg(`${OTYPE_NAME(dir, type)} ${lots.toFixed(3)} lot at ${fmt(price)} placed. It fills when price gets there.`);
+  $('pSL').value = ''; $('pTP').value = ''; $('pLots').value = ''; $('pPrice').value = ''; ui.lotsManual = false;
+  renderPaper();
+}
+function fillOrder(o, price, timeMs) {
+  pp.orders = pp.orders.filter(x => x !== o);
+  const entry = Math.round(price * 100) / 100;
+  pp.positions.push({ id: o.id, dir: o.dir, lots: o.lots, entry, sl: o.sl, tp: o.tp, openTime: timeMs, tf: o.tf, from: OTYPE_NAME(o.dir, o.type).toLowerCase(), riskUsd: o.sl ? Math.abs(entry - o.sl) * o.lots * OZ : null });
+  savePaper();
+  paperMsg(`${OTYPE_NAME(o.dir, o.type)} filled: ${o.dir > 0 ? 'bought' : 'sold'} ${o.lots.toFixed(3)} lot at ${fmt(entry)}.`);
+}
+// A pending order is checked on every candle after it was placed (catches fills while the app was closed), then the live price.
+function checkOrders(px) {
+  const h = pp.spread / 2;
+  for (const o of [...pp.orders]) {
+    const above = (o.dir > 0) === (o.type === 'stop');
+    // the ask (buys) or bid (sells) range of a candle
+    const fillIn = (open, hi, lo) => {
+      const s = o.dir > 0 ? h : -h, O = open + s, H = hi + s, Lo = lo + s;
+      if (above ? H >= o.price : Lo <= o.price) return above ? Math.max(o.price, O) : Math.min(o.price, O); // a gap past the price fills at the open
+      return null;
+    };
+    let done = false;
+    for (const k of state.candles) {
+      if ((k.time + tfSec(state.tf)) * 1000 <= o.placeTime) continue;
+      const startsAfter = k.time * 1000 > o.placeTime;
+      const p = startsAfter ? fillIn(k.open, k.high, k.low) : null;   // the candle it was placed in: only the live price counts
+      if (p != null) { fillOrder(o, p, k.time * 1000); done = true; break; }
+    }
+    if (!done && px != null) { const p = fillIn(px, px, px); if (p != null) fillOrder(o, p, nowMs()); }
+  }
+}
 function openPosition() {
+  if (ui.otype !== 'market') return placeOrder();
   const px = livePx(); if (px == null) return;
   const dir = ui.side, entry = Math.round((dir > 0 ? askBid(px).ask : askBid(px).bid) * 100) / 100;
   const sl = parseFloat($('pSL').value), tp = parseFloat($('pTP').value);
@@ -2286,6 +2346,7 @@ function closePosition(p, exit, reason, time) {
 // Stop / target check: every candle that started after the trade opened (catches hits while the app was closed), then the live price.
 function paperCheck() {
   const px = livePx();
+  if (px != null && pp.orders.length) checkOrders(px);
   if (px != null && pp.positions.length) {
     for (const p of [...pp.positions]) {
       let hit = null;
@@ -2306,7 +2367,7 @@ function paperMsg(t) { ui.msg = t; renderPaper(); setTimeout(() => { if (ui.msg 
 /* ---------- position lines on the chart ---------- */
 let pLines = [], pLineKey = '';
 function drawPositionLines() {
-  const key = pp.positions.map(p => [p.id, p.entry, p.sl, p.tp].join(':')).join('|') + document.documentElement.dataset.theme;
+  const key = pp.positions.map(p => [p.id, p.entry, p.sl, p.tp].join(':')).join('|') + '/' + pp.orders.map(o => [o.id, o.price].join(':')).join('|') + document.documentElement.dataset.theme;
   if (key === pLineKey) return; pLineKey = key;
   pLines.forEach(l => candleSeries.removePriceLine(l)); pLines = [];
   for (const p of pp.positions) {
@@ -2315,6 +2376,7 @@ function drawPositionLines() {
     if (p.sl) pLines.push(candleSeries.createPriceLine({ price: p.sl, color: css('--down'), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'SL' }));
     if (p.tp) pLines.push(candleSeries.createPriceLine({ price: p.tp, color: css('--up'), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'TP' }));
   }
+  for (const o of pp.orders) pLines.push(candleSeries.createPriceLine({ price: o.price, color: css('--gold'), lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `${OTYPE_NAME(o.dir, o.type)} ${o.lots.toFixed(3)}` }));
 }
 
 /* ---------- rendering ---------- */
@@ -2332,9 +2394,16 @@ function renderPaper(soft) {
   const { ask, bid } = live ? askBid(px) : { ask: null, bid: null };
   $('pBuy').innerHTML = `Buy<small>${live ? fmt(ask) : '–'}</small>`; $('pSell').innerHTML = `Sell<small>${live ? fmt(bid) : '–'}</small>`;
   $('pBuy').setAttribute('aria-pressed', ui.side > 0); $('pSell').setAttribute('aria-pressed', ui.side < 0);
-  $('pPlace').disabled = !live; $('pPlace').textContent = `${ui.side > 0 ? 'Place BUY' : 'Place SELL'} at market`;
+  document.querySelectorAll('#paperPanel [data-otype]').forEach(b => b.setAttribute('aria-checked', b.dataset.otype === ui.otype));
+  $('pPriceWrap').hidden = ui.otype === 'market';
+  const oref = live ? (ui.side > 0 ? askBid(px).ask : askBid(px).bid) : null;
+  $('pOtypeHelp').textContent = ui.otype === 'market' ? 'Fills now at the current price.'
+    : `${OTYPE_NAME(ui.side, ui.otype)}: price ${(ui.side > 0) === (ui.otype === 'stop') ? 'above' : 'below'} ${live ? fmt(oref) : 'the current price'}. Fills when price gets there.`;
+  const op = parseFloat($('pPrice').value);
+  $('pPlace').disabled = !live;
+  $('pPlace').textContent = ui.otype === 'market' ? `${ui.side > 0 ? 'Place BUY' : 'Place SELL'} at market` : `Place ${ui.side > 0 ? 'BUY' : 'SELL'} ${ui.otype.toUpperCase()}${op > 0 ? ' at ' + fmt(op) : ''}`;
   $('pPlace').className = 'pplace ' + (ui.side > 0 ? 'buy' : 'sell');
-  const sl = parseFloat($('pSL').value), entry = live ? (ui.side > 0 ? ask : bid) : null;
+  const sl = parseFloat($('pSL').value), entry = ticketEntry(px);
   if (!ui.lotsManual && document.activeElement !== $('pLots')) $('pLots').placeholder = sl && entry ? lotsFor(entry, sl).toFixed(3) : '0.001';
   const lots = parseFloat($('pLots').value) || parseFloat($('pLots').placeholder) || LOT_STEP;
   $('pRiskNote').textContent = sl && entry ? `Risk ${usd(Math.abs(entry - sl) * lots * OZ)} (${(Math.abs(entry - sl) * lots * OZ / pp.balance * 100).toFixed(1)}% of balance)` : 'Set a stop loss to size the trade from your risk %.';
@@ -2350,6 +2419,10 @@ function renderPaper(soft) {
       <b class="${pl > 0 ? 'up' : pl < 0 ? 'down' : ''}">${pl == null ? '–' : money(pl)}</b>
       <button type="button" data-close="${p.id}" ${live ? '' : 'disabled'}>Close</button></div>`;
   }).join('') : '<div class="empty">No open trades.</div>';
+  $('pOrdH').hidden = !pp.orders.length;
+  $('pOrd').innerHTML = pp.orders.map(o => `<div class="prow"><span class="side ${o.dir > 0 ? 'buy' : 'sell'}">${o.dir > 0 ? 'BUY' : 'SELL'}</span>
+      <span class="pinfo">${o.type === 'limit' ? 'Limit' : 'Stop'} ${o.lots.toFixed(3)} @ ${fmt(o.price)}<small>SL ${o.sl ? fmt(o.sl) : '–'} · TP ${o.tp ? fmt(o.tp) : '–'} · ${new Date(o.placeTime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></span>
+      <b>waiting</b><button type="button" data-cancel="${o.id}">Cancel</button></div>`).join('');
   $('pReset').textContent = ui.resetArm > Date.now() ? 'Tap again to reset everything' : 'Reset account';
   if (!soft || ui.tab === 'hist') renderHistory();
   if (!soft || ui.tab === 'cal') renderCalendar();
@@ -2411,24 +2484,28 @@ $('paperPanel').addEventListener('click', e => {
   if (b.dataset.cal === 'now') { ui.calManual = false; ui.calDay = null; renderCalendar(); return; }
   if (b.dataset.cal) { ui.calManual = true; ui.calDay = null; const c = ui.cal; c.m += +b.dataset.cal; if (c.m < 0) { c.m = 11; c.y--; } if (c.m > 11) { c.m = 0; c.y++; } renderCalendar(); return; }
   if (b.dataset.close) { const p = pp.positions.find(x => x.id === +b.dataset.close), px = livePx(); if (p && px != null) { const { ask, bid } = askBid(px); closePosition(p, p.dir > 0 ? bid : ask, 'Closed by you'); paperMsg('Trade closed.'); } return; }
+  if (b.dataset.otype) { ui.otype = b.dataset.otype; renderPaper(true); return; }
+  if (b.dataset.cancel) { const o = pp.orders.find(x => x.id === +b.dataset.cancel); if (o) { pp.orders = pp.orders.filter(x => x !== o); savePaper(); paperMsg('Order cancelled.'); } return; }
   if (b.id === 'pBuy') { ui.side = 1; renderPaper(true); }
   if (b.id === 'pSell') { ui.side = -1; renderPaper(true); }
   if (b.id === 'pPlace') openPosition();
   if (b.dataset.rr) {
     const px = livePx(), sl = parseFloat($('pSL').value);
     if (px == null || !sl) return paperMsg('Set the stop loss first.');
-    const entry = ui.side > 0 ? askBid(px).ask : askBid(px).bid, rr = +b.dataset.rr;
+    const entry = ticketEntry(px), rr = +b.dataset.rr;
+    if (entry == null) return paperMsg('Type the order price first.');
     $('pTP').value = (entry + (entry - sl) * rr).toFixed(2); renderPaper(true);
   }
   if (b.id === 'pUseSig') { const s = latestSignal(); if (s) { ui.side = s.dir; $('pSL').value = s.sl.toFixed(2); $('pTP').value = s.tp.toFixed(2); renderPaper(true); } }
   if (b.id === 'pReset') {
     if (ui.resetArm > Date.now()) {
       const start = Math.max(10, parseFloat($('pStart').value) || pp.start);
-      Object.assign(pp, { start, balance: start, positions: [], history: [] }); ui.resetArm = 0; savePaper(); paperMsg(`Account reset to ${usd(start)}.`);
+      Object.assign(pp, { start, balance: start, positions: [], orders: [], history: [] }); ui.resetArm = 0; savePaper(); paperMsg(`Account reset to ${usd(start)}.`);
     } else { ui.resetArm = Date.now() + 3000; renderPaper(true); setTimeout(() => renderPaper(true), 3100); }
   }
 });
 $('pSL').addEventListener('input', () => renderPaper(true));
+$('pPrice').addEventListener('input', () => renderPaper(true));
 $('pLots').addEventListener('input', () => { ui.lotsManual = !!$('pLots').value; renderPaper(true); });
 $('pRisk').value = pp.riskPct; $('pSpread').value = pp.spread; $('pStart').value = pp.start;
 $('pRisk').addEventListener('change', e => { const v = parseFloat(e.target.value); if (v > 0 && v <= 20) { pp.riskPct = v; savePaper(); } renderPaper(true); });
@@ -2609,7 +2686,7 @@ $('rpStep').onclick = () => { replayPause(); replayStep(1); };
 function replayBack(n = 1) {
   if (!RP.on) return;
   replayPause();
-  const lock = Math.max(0, ...pp.positions.map(p => p.openTime || 0), ...pp.history.map(h => h.closeTime || 0));
+  const lock = Math.max(0, ...pp.positions.map(p => p.openTime || 0), ...pp.orders.map(o => o.placeTime || 0), ...pp.history.map(h => h.closeTime || 0));
   let moved = 0, blocked = false;
   for (let i = 0; i < n && state.candles.length > 210; i++) {
     const prev = state.candles[state.candles.length - 2];
