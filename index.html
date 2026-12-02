@@ -452,7 +452,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 53 (Dec 2, 2026)</span>
+        <span id="appVer">App version 54 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1377,7 +1377,7 @@ registerStrategy({
 //   1h+4h together Jul 2025-Nov 2026: 81 trades, 52% won, +100R, worst drop 6R (was 166t +78R, drop 12R).
 registerStrategy({
   id: 'tline', name: 'Auto trendlines', tag: 'Trendline break', enabledByDefault: true, backtest: true,
-  params: { enter: 'break only', rr: 3, trend: true, align: true, strongClose: true, exit: 'trail', trailAtr: 3, trailAfter: 2, showLines: true, look: 150, away: 1, pad: 0.25 },
+  params: { enter: 'break only', rr: 3, trend: true, align: true, strongClose: true, exit: 'trail', trailAtr: 3, trailAfter: 2, showLevels: true, showLines: true, look: 150, away: 1, pad: 0.25 },
   choices: { enter: ['break only', 'break + bounce', 'bounce only'], rr: ['2', '3', '4'], exit: ['trail', 'fixed TP'] },
   paramLabels: { enter: 'enter on', rr: 'reward (R)', trend: '200 EMA filter', showLines: 'show trendlines', look: 'max line length (candles)', away: 'move away first (ATR)', pad: 'stop buffer (ATR)' },
   compute(c, p, ctx) {
@@ -1425,7 +1425,7 @@ registerStrategy({
       if (p.strongClose && (g.d > 0 ? (k.close - k.low) / rng : (k.high - k.close) / rng) < 0.7) continue; // closes in its top/bottom 30%
       if (a == null || risk < 0.3 * a || risk > 5 * a) continue;
       used.add(key);
-      const t = { dir: g.d, entry, sl: g.sl, tp: entry + g.d * rr * risk, fill: g.j, armed: g.j, from: `TL ${g.from}`, line: g };
+      const t = { dir: g.d, entry, sl: g.sl, tp: entry + g.d * rr * risk, fill: g.j, armed: g.j, from: `TL ${g.from}`, line: g, risk, trailFrom: entry + g.d * (+p.trailAfter || 2) * risk, trailGap: (+p.trailAtr || 3) * a };
       let cur = t.sl, best = entry;
       for (let m = g.j + 1; m < n; m++) {
         const q = c[m], hitSL = t.dir > 0 ? q.low <= cur : q.high >= cur, hitTP = !trailing && (t.dir > 0 ? q.high >= t.tp : q.low <= t.tp);
@@ -1435,7 +1435,7 @@ registerStrategy({
           best = t.dir > 0 ? Math.max(best, q.high) : Math.min(best, q.low);
           if ((best - entry) * t.dir >= (+p.trailAfter || 2) * risk) {
             const nt = best - t.dir * (+p.trailAtr || 3) * a;
-            if (!t.trailing) { t.trailing = true; alerts.push({ key: `tl-trail-${k.time}-${t.dir}`, index: m, text: `${t.dir > 0 ? 'Buy' : 'Sell'} (trendline ${g.from}) is +${p.trailAfter || 2}R: start trailing. Move the stop to ${f((nt - cur) * t.dir > 0 ? nt : cur)} and keep it ${p.trailAtr || 3} ATR (${f((+p.trailAtr || 3) * a)}) behind the best price` }); }
+            if (!t.trailing) { t.trailing = true; t.trailAt = m; alerts.push({ key: `tl-trail-${k.time}-${t.dir}`, index: m, text: `${t.dir > 0 ? 'Buy' : 'Sell'} (trendline ${g.from}) is +${p.trailAfter || 2}R: start trailing. Move the stop to ${f((nt - cur) * t.dir > 0 ? nt : cur)} and keep it ${p.trailAtr || 3} ATR (${f((+p.trailAtr || 3) * a)}) behind the best price` }); }
             if ((nt - cur) * t.dir > 0) cur = nt;
           }
         }
@@ -1448,7 +1448,24 @@ registerStrategy({
     }
     const d = drawTrades(n, trades, opens.map(t => ({ ...t, tp: t.tp ?? t.entry })), [], rr, t => t.from);
     if (trailing) d.status = opens.map(t => `in a ${t.dir > 0 ? 'BUY' : 'SELL'} from ${f(t.entry)}, ${t.status}`);
-    const segments = [], labels = [];
+    const markers = [...trades, ...opens].map(t => ({ index: t.fill, side: t.dir > 0 ? 'buy' : 'sell', text: `${t.dir > 0 ? 'Buy' : 'Sell'} ${f(t.entry)}` }));
+    const segments = [], labels = [], boxes = [];
+    if (p.showLevels) {
+      // Entry / stop / target for every trade: red box = risk (entry to SL), green box = target (fixed TP, or the +2R
+      // level where trailing starts). Prices written next to the open trade and the last 3 closed ones.
+      const all = [...trades, ...opens], withText = new Set(opens);   // closed trades: arrow (entry price) + boxes + result only
+      for (const t of all) {
+        const open = t.exit == null, to = open ? n - 1 + 10 : t.exit, tgt = trailing ? t.trailFrom : t.tp, up = t.dir > 0;
+        boxes.push({ from: t.fill, to, top: Math.max(t.entry, t.sl), bottom: Math.min(t.entry, t.sl), color: '--down' });
+        boxes.push({ from: t.fill, to, top: Math.max(t.entry, tgt), bottom: Math.min(t.entry, tgt), color: '--struct-up' });
+        if (!open) labels.push({ index: t.exit, price: trailing ? t.stopNow : t.result > 0 ? t.tp : t.sl, text: `${t.result > 0 ? '+' : ''}${t.result}R`, color: t.result > 0 ? '--struct-up' : '--down', below: t.result > 0 ? !up : up });
+        if (!withText.has(t)) continue;
+        segments.push({ from: t.fill, to, price: t.entry, color: '--fg', text: `${up ? 'Buy' : 'Sell'} ${f(t.entry)}`, textBelow: !up });
+        segments.push({ from: t.fill, to, price: t.sl, color: '--down', dashed: true, text: `SL ${f(t.sl)}`, textBelow: up });
+        segments.push({ from: t.fill, to, price: tgt, color: '--struct-up', dashed: true, text: trailing ? `+${p.trailAfter || 2}R ${f(tgt)}: start trailing` : `TP ${f(tgt)}`, textBelow: !up });
+        if (open && t.trailing) segments.push({ from: t.trailAt, to, price: t.stopNow, color: '--gold', dashed: true, text: `move stop to ${f(t.stopNow)}`, textBelow: up });
+      }
+    }
     if (p.showLines) {
       // lines that gave a trade: from the 1st swing point to the break/bounce candle
       for (const t of [...trades, ...opens]) { const g = t.line; segments.push({ from: g.i1, to: g.j, price: g.p1, price2: g.p1 + g.slope * (g.j - g.i1), color: '--muted' }); }
@@ -1464,7 +1481,7 @@ registerStrategy({
     }
     const stats = tradeStats(trades, trailing ? 3 : rr);
     const summary = `${d.status.length ? d.status.join(' · ') : 'No open trade'} · Backtest: ${stats.trades} trades, ${stats.won}W/${stats.lost}L, win ${(stats.winRate * 100).toFixed(0)}%, net ${stats.netR >= 0 ? '+' : ''}${stats.netR.toFixed(1)}R`;
-    return { segments, boxes: [], labels, markers: d.markers, alerts, stats, summary, tradeList: { trades, opens, pendings: [] } };
+    return { segments, boxes, labels, markers, alerts, stats, summary, tradeList: { trades, opens, pendings: [] } };
   },
 });
 
@@ -1705,7 +1722,7 @@ function drawStrategies() {
   for (const s of STRATEGIES) {
     const r = state.results[s.id]; if (!s.enabled || !r || !r.tradeList) continue;
     // only recent trades, so a months-old open trade can't squash the chart
-    for (const t of [...r.tradeList.opens, ...r.tradeList.pendings]) if ((t.fill ?? t.armed) >= state.candles.length - 120 && s.params.showLevels !== false) state.focusLevels.push(t.sl, t.tp);
+    for (const t of [...r.tradeList.opens, ...r.tradeList.pendings]) if ((t.fill ?? t.armed) >= state.candles.length - 120 && s.params.showLevels !== false) state.focusLevels.push(...[t.sl, t.tp, t.trailFrom, t.stopNow].filter(v => Number.isFinite(v)));
   }
   overlayDirty = true;
   renderCompare();
@@ -1928,6 +1945,7 @@ function makeItem(type, a, b) {
     const right = b.t - a.t >= 3 * sec ? b.t : a.t + 20 * sec;
     it.pts.push({ t: right, p: Math.round((a.p - dir * risk) * 100) / 100 });
     it.tp = Math.round((a.p + dir * risk * posRR()) * 100) / 100;
+    it.trail = true;   // John 2026-12-02: trailing-stop mode by default (switch off on the drawing's bar)
   }
   return it;
 }
@@ -1964,6 +1982,58 @@ function tag(g, text, W, y, col) {
   g.fillStyle = css('--panel'); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(text, W - tw + 5, y + .5);
 }
 function seg(g, a, b) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+// Long/short tool in trailing-stop mode (the auto trendline exit): stop as drawn, no fixed target. At +2R the stop
+// trails 3 ATR behind the best price. If candles exist after the entry, the trail is played out on them and drawn.
+const TRAIL_AFTER = 2, TRAIL_ATR = 3;
+let atrCache = { key: '', a: [] };
+function chartATR() { const c = state.candles, key = c.length + ':' + (c[0] && c[0].time) + ':' + (c.length && c[c.length - 1].close); if (atrCache.key !== key) atrCache = { key, a: atr(c) }; return atrCache.a; }
+function candleIdxAt(t) { const c = state.candles; let lo = 0, hi = c.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (c[m].time <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
+function trailPlay(it) {
+  const c = state.candles, dir = it.type === 'long' ? 1 : -1, entry = it.pts[0].p, stop = it.pts[1].p, risk = Math.abs(entry - stop);
+  const i0 = candleIdxAt(it.pts[0].t), A = chartATR();
+  const gap = TRAIL_ATR * ((i0 >= 0 && (A[i0] || A[i0 - 1])) || A[A.length - 1] || 0);
+  const out = { dir, entry, stop, risk, gap, start: entry + dir * TRAIL_AFTER * risk, path: [], exit: null, cur: stop };
+  if (i0 < 0 || !risk) return out;
+  let cur = stop, best = entry;
+  for (let m = i0 + 1; m < c.length; m++) {
+    const q = c[m];
+    if (dir > 0 ? q.low <= cur : q.high >= cur) { out.exit = { i: m, price: cur, r: Math.round((cur - entry) * dir / risk * 10) / 10 }; break; }
+    best = dir > 0 ? Math.max(best, q.high) : Math.min(best, q.low);
+    if ((best - entry) * dir >= TRAIL_AFTER * risk) { const nt = best - dir * gap; if ((nt - cur) * dir > 0) cur = nt; out.path.push({ i: m, p: cur }); }
+  }
+  out.cur = cur; return out;
+}
+function drawTrailPos(g, it, a, b, geo) {
+  const T = trailPlay(it), y = v => candleSeries.priceToCoordinate(v), ys = y(T.stop), y2 = y(T.start);
+  if (ys == null || y2 == null) return;
+  const x1 = Math.min(a.x, b.x), x2 = Math.max(a.x, b.x, x1 + 30), up = css('--pos-target') || css('--up'), dn = css('--down'), gold = css('--gold');
+  g.globalAlpha = +css('--pos-target-alpha') || .17; g.fillStyle = up; g.fillRect(x1, Math.min(a.y, y2), x2 - x1, Math.abs(y2 - a.y));
+  g.globalAlpha = .17; g.fillStyle = dn; g.fillRect(x1, Math.min(a.y, ys), x2 - x1, Math.abs(ys - a.y)); g.globalAlpha = 1;
+  g.strokeStyle = css('--muted'); g.lineWidth = 1.2; seg(g, { x: x1, y: a.y }, { x: x2, y: a.y });
+  g.setLineDash([5, 4]); g.strokeStyle = up; seg(g, { x: x1, y: y2 }, { x: x2, y: y2 }); g.setLineDash([]);
+  const pct = v => (v / T.entry * 100).toFixed(2) + '%', above = y2 < a.y, cx = (x1 + x2) / 2;
+  g.textAlign = 'center';
+  const lbl = (txt, yy, colr, below) => { g.textBaseline = below ? 'top' : 'bottom'; g.fillStyle = colr; g.fillText(txt, cx, yy + (below ? 4 : -4)); };
+  lbl(`+${TRAIL_AFTER}R ${fmt(T.start)}: start trailing, stop ${TRAIL_ATR} ATR (${fmt(T.gap)}) behind best price`, y2, up, !above);
+  lbl(`Stop ${fmt(T.stop)}  -${fmt(T.risk)} (${pct(T.risk)})`, ys, dn, above);
+  g.fillStyle = css('--fg'); g.textBaseline = above ? 'top' : 'bottom';
+  g.fillText(`${it.type === 'long' ? 'Long' : 'Short'} ${fmt(T.entry)} · trailing stop, no fixed TP`, cx, a.y + (above ? 4 : -4));
+  // the trail played out on the candles after the entry
+  if (T.path.length || T.exit) {
+    const X = i => dts.logicalToCoordinate(i);
+    g.strokeStyle = gold; g.lineWidth = 1.5; g.beginPath(); let started = false;
+    for (const q of T.path) { const xx = X(q.i), yy = y(q.p); if (xx == null || yy == null) continue; if (!started) { g.moveTo(xx, yy); started = true; } else g.lineTo(xx, yy); }
+    if (started) g.stroke();
+    const endI = T.exit ? T.exit.i : state.candles.length - 1, endP = T.exit ? T.exit.price : T.cur, ex = X(endI), ey = y(endP);
+    if (ex != null && ey != null) {
+      g.fillStyle = T.exit ? (T.exit.r > 0 ? up : dn) : gold; g.beginPath(); g.arc(ex, ey, 3.5, 0, Math.PI * 2); g.fill();
+      g.textAlign = 'left'; g.textBaseline = 'middle';
+      g.fillText(T.exit ? `Out ${fmt(endP)}: ${T.exit.r > 0 ? '+' : ''}${T.exit.r}R` : (T.path.length ? `Stop now ${fmt(endP)}` : `Stop ${fmt(endP)} (not trailing yet)`), ex + 6, ey);
+    }
+  }
+  geo.boxes.push({ x1, y1: Math.min(y2, ys), x2, y2: Math.max(y2, ys) });
+  geo.handles = [{ x: x1, y: a.y }, { x: x1, y: ys }, { x: x2, y: a.y }, { x: x2, y: a.y }];
+}
 function paintItem(g, it, sel, W, H) {
   const col = css(it.color) || it.color, P = it.pts.map(toPx);
   const geo = it._geo = { segs: [], boxes: [], handles: [] };
@@ -2003,6 +2073,7 @@ function paintItem(g, it, sel, W, H) {
       geo.boxes.push({ x1, y1: ya, x2, y2: yb }); geo.handles = [a, b]; break;
     }
     case 'long': case 'short': {
+      if (it.trail) { drawTrailPos(g, it, a, b, geo); break; }
       const entry = it.pts[0].p, stop = it.pts[1].p, tp = it.tp;
       const ys = candleSeries.priceToCoordinate(stop), yt = candleSeries.priceToCoordinate(tp);
       if (ys == null || yt == null) return;
@@ -2082,6 +2153,7 @@ function renderDrawBar() {
     + `<button type="button" data-act="lockall" title="${dr.lockAll ? 'Unlock all drawings' : 'Lock all drawings (stop them moving)'}" aria-pressed="${!!dr.lockAll}">${dr.lockAll ? ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/>') : ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 015.8-1"/>')}</button>`
     + `<button type="button" data-act="undo" title="Undo (Ctrl+Z)"${dr.undo.length ? '' : ' disabled'}>${ICON('<path d="M7 5L3.5 8.5 7 12"/><path d="M4 8.5h8a4 4 0 010 8H9"/>')}</button>`
     ; const ctxHtml = '' + (dr.sel ? SWATCHES.map(s => `<button type="button" class="sw" data-color="${s}" title="Colour" aria-label="Colour" aria-pressed="${dr.sel.color === s}"><span style="background:${css(s)}"></span></button>`).join('')
+      + ((dr.sel.type === 'long' || dr.sel.type === 'short') ? `<button type="button" data-act="trail" title="Trailing stop: at +2R move the stop 3 ATR behind the best price" aria-pressed="${!!dr.sel.trail}"><span>${dr.sel.trail ? 'Trail stop: on' : 'Trail stop: off'}</span></button>` : '')
       + `<button type="button" data-act="lock" title="${dr.sel.locked ? 'Unlock this drawing' : 'Lock this drawing'}" aria-pressed="${!!dr.sel.locked}">${dr.sel.locked ? ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 016 0V9"/>') : ICON('<rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 015.8-1"/>')}<span>${dr.sel.locked ? 'Locked' : 'Lock'}</span></button>`
       + (isLocked(dr.sel) ? '' : `<button type="button" data-act="delete" title="Delete this drawing (Delete key)">${ICON('<path d="M4 6h12M8 6V4h4v2M6 6l.8 10h6.4L14 6"/>')}<span>Delete</span></button>`) : '')
     + (dr.items.length && !dr.sel ? `<button type="button" data-act="clear" title="Remove all drawings">${dr.clearArm > Date.now() ? 'Tap again to clear all' : `Clear all (${dr.items.length})`}</button>` : '')
@@ -2097,6 +2169,7 @@ const onDrawBar = e => {
   if (act === 'magnet') { dr.magnet = !dr.magnet; saveDrawings(); }
   if (act === 'hide') { dr.hidden = !dr.hidden; dr.sel = null; saveDrawings(); }
   if (act === 'lockall') { dr.lockAll = !dr.lockAll; saveDrawings(); toast(dr.lockAll ? 'All drawings locked.' : 'Drawings unlocked.'); setTimeout(() => toast(''), 1500); }
+  if (act === 'trail' && dr.sel && !isLocked(dr.sel)) { dr.sel.trail = !dr.sel.trail; if (!dr.sel.trail) delete dr.sel.trail; saveDrawings(); }
   if (act === 'lock' && dr.sel) { dr.sel.locked = !dr.sel.locked; if (!dr.sel.locked) delete dr.sel.locked; saveDrawings(); }
   if (act === 'undo') drawUndo(false);
   if (act === 'delete' && dr.sel) deleteSelected();
@@ -2205,7 +2278,8 @@ window.addEventListener('pointermove', e => {
     if (it.type === 'long' || it.type === 'short') {
       if (d.handle === 0) { const dp = p.p - o.pts[0].p; it.pts[0] = { t: p.t, p: p.p }; it.pts[1] = { t: o.pts[1].t, p: o.pts[1].p }; it.tp = o.tp; void dp; }
       if (d.handle === 1) it.pts[1] = { t: o.pts[1].t, p: p.p };
-      if (d.handle === 2) it.tp = p.p;
+      if (d.handle === 2 && it.trail) it.pts[1] = { t: Math.max(p.t, it.pts[0].t + tfSec(state.tf)), p: o.pts[1].p };
+      else if (d.handle === 2) it.tp = p.p;
       if (d.handle === 3) it.pts[1] = { t: Math.max(p.t, it.pts[0].t + tfSec(state.tf)), p: o.pts[1].p };
     } else it.pts[d.handle] = p;
   }
@@ -2428,10 +2502,13 @@ function renderPaper(soft) {
   if (!soft || ui.tab === 'cal') renderCalendar();
   drawPositionLines();
 }
-function latestSignal() {
-  const r = state.results.setup; if (!r || !r.tradeList) return null;
-  const o = r.tradeList.opens || []; const t = o[o.length - 1];
-  return t && t.fill >= state.candles.length - 3 ? t : null; // only a fresh signal (last few candles)
+function latestSignal() {   // a fresh signal (last few candles) from your rules or the auto trendlines
+  for (const id of ['tline', 'setup']) {
+    const s = STRATEGIES.find(x => x.id === id), r = state.results[id]; if (!s || !s.enabled || !r || !r.tradeList) continue;
+    const o = r.tradeList.opens || []; const t = o[o.length - 1];
+    if (t && t.fill >= state.candles.length - 3) return t;
+  }
+  return null;
 }
 function renderHistory() {
   const h = pp.history.slice().reverse().slice(0, 100);
@@ -2496,7 +2573,7 @@ $('paperPanel').addEventListener('click', e => {
     if (entry == null) return paperMsg('Type the order price first.');
     $('pTP').value = (entry + (entry - sl) * rr).toFixed(2); renderPaper(true);
   }
-  if (b.id === 'pUseSig') { const s = latestSignal(); if (s) { ui.side = s.dir; $('pSL').value = s.sl.toFixed(2); $('pTP').value = s.tp.toFixed(2); renderPaper(true); } }
+  if (b.id === 'pUseSig') { const s = latestSignal(); if (s) { ui.side = s.dir; ui.otype = 'market'; $('pSL').value = s.sl.toFixed(2); $('pTP').value = s.tp != null ? s.tp.toFixed(2) : ''; renderPaper(true); } }
   if (b.id === 'pReset') {
     if (ui.resetArm > Date.now()) {
       const start = Math.max(10, parseFloat($('pStart').value) || pp.start);
@@ -2904,6 +2981,7 @@ const TL_ROWS = [
   ['tl', 'align', 'Trend aligned', 'Also needs the 50 EMA above the 200 EMA for buys (below for sells).'],
   ['tl', 'strongClose', 'Strong close', 'The break candle must close in its top 30% (buy) or bottom 30% (sell).'],
   ['tlm', 'otherTF', 'Also signal from', 'Adds the other timeframe\'s trendline Buy/Sell arrows and alerts (4h chart: 1h, other charts: 4h).'],
+  ['tl', 'showLevels', 'Show entry, SL and target', 'Writes the exact Buy/Sell price, stop loss and target on the chart (red box = risk, white box = target).'],
   ['tl', 'showLines', 'Show trendlines', 'Gold = live lines now. Grey = lines that gave a past trade.'],
 ];
 const SX_GROUPS = [
