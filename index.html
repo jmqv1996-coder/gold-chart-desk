@@ -472,7 +472,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 62 (Dec 2, 2026)</span>
+        <span id="appVer">App version 63 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2823,7 +2823,7 @@ function replayHTF() {
   }
 }
 
-async function startReplay(startMs, tf) {
+async function startReplay(startMs, tf, fromPicker) {
   tf = tf || state.tf;
   replayPause();
   if (!RP.on) RP.real = state.feed && state.feed.kind !== 'replay' ? state.feed : RP.real;
@@ -2847,6 +2847,16 @@ async function startReplay(startMs, tf) {
   RP.on = true; RP.future = fut; RP.htfAll = {}; RP.end = false; RP.startMs = startMs;
   Object.keys(RP).filter(k => k.startsWith('htfEnd')).forEach(k => delete RP[k]);
   if (!wasOn) loadPaperAccount();
+  // A new replay that starts before the replay account's last activity would mix two timelines (and add the monthly
+  // deposits twice), so the replay account starts fresh. Settings (risk %, auto-trade, deposit) are kept.
+  if (fromPicker) {
+    const last = Math.max(0, ...pp.history.map(h => h.closeTime), ...(pp.deposits || []).map(d => d.time), ...pp.positions.map(x => x.openTime), ...pp.orders.map(o => o.placeTime));
+    if (last && startMs < last) {
+      Object.assign(pp, { balance: pp.start, positions: [], orders: [], history: [], deposits: [], depMonth: monthIdx(startMs), autoDone: [], autoSince: startMs });
+      savePaper(); pLineKey = '#'; ui.cal = null; ui.calManual = false; ui.calDay = null; histKey = '';
+      setTimeout(() => paperMsg(`New replay from an earlier date: the replay account restarted at ${usd(pp.start)}.`), 500);
+    } else if (pp.auto && !(pp.autoSince <= startMs)) pp.autoSince = startMs;
+  }
   state.tf = tf; state.noMore = false; clearInterval(state.poll);
   document.querySelectorAll('#tfs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.tf === tf));
   alertState.ready = false; alertState.seen.clear();
@@ -2924,7 +2934,7 @@ async function openReplayPicker() {
 }
 $('replayBtn').onclick = () => { if (!$('replayBar').hidden && !RP.on) { $('replayBar').hidden = true; return; } openReplayPicker(); };
 $('rpPreset').onchange = e => { const d = +e.target.value; if (!d) return; const lo = $('rpDate').min, t = new Date(Date.now() - d * 86400000).toISOString().slice(0, 10); $('rpDate').value = lo && t < lo ? lo : t; e.target.value = ''; };
-$('rpGo').onclick = () => { const v = $('rpDate').value; if (!v) return; const [y, m, d] = v.split('-').map(Number); startReplay(new Date(y, m - 1, d).getTime()); };
+$('rpGo').onclick = () => { const v = $('rpDate').value; if (!v) return; const [y, m, d] = v.split('-').map(Number); startReplay(new Date(y, m - 1, d).getTime(), undefined, true); };
 $('rpPlay').onclick = replayPlay;
 $('rpStep').onclick = () => { replayPause(); replayStep(1); };
 // Step back: hides the last candle again. Paper trades can't be undone, so it stops at your last trade (open or close).
