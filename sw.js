@@ -1,6 +1,6 @@
 // Gold Chart Desk offline cache. Pages and saved candles: always ask the server for the newest copy,
 // fall back to the cached one when offline. Live price APIs (Binance, Twelve Data) are never cached.
-const CACHE = 'gold-desk-v29';
+const CACHE = 'gold-desk-v30';
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll([new Request('./', { cache: 'reload' }), new Request('index.html', { cache: 'reload' }), 'manifest.webmanifest', 'icons/icon-192.png']))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {

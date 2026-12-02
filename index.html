@@ -472,7 +472,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 60 (Dec 2, 2026)</span>
+        <span id="appVer">App version 61 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2646,7 +2646,17 @@ function latestSignal() {   // a fresh signal (last few candles) from your rules
   }
   return null;
 }
+let histKey = '';
 function renderHistory() {
+  // Only redraw when the history changed, and keep the scroll position (the panel refreshes every 2 seconds)
+  const last = pp.history[pp.history.length - 1], key = [pp.history.length, last && last.id, last && last.closeTime, pp.balance, pp.start, RP.on].join('|');
+  if (key === histKey && $('pHist').firstChild) return;
+  histKey = key;
+  const old = $('pHist').querySelector('.pscroll'), sx = old ? old.scrollLeft : 0, sy = old ? old.scrollTop : 0, wy = $('pHist').scrollTop;
+  renderHistoryNow();
+  const nw = $('pHist').querySelector('.pscroll'); if (nw) { nw.scrollLeft = sx; nw.scrollTop = sy; } $('pHist').scrollTop = wy;
+}
+function renderHistoryNow() {
   const h = pp.history.slice().reverse().slice(0, 100);
   const w = pp.history.filter(x => x.pnl > 0).length, n = pp.history.length;
   const totR = pp.history.reduce((s, x) => s + (x.r || 0), 0);
