@@ -449,7 +449,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 47 (Dec 2, 2026)</span>
+        <span id="appVer">App version 48 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -796,7 +796,9 @@ function atr(c, len = 14) {
 }
 
 // Only closed candles decide structure. The candle still forming can't create a break that later disappears.
-const closedOnly = c => c.length > 1 ? c.slice(0, -1) : c;
+// Live: the newest candle is still forming, so rules only use closed candles. In replay every candle
+// shown is already finished, so nothing is held back (John: breaks must show on the candle that made them).
+const closedOnly = c => { let rp = false; try { rp = RP.on; } catch (e) {} return c.length > 1 && !rp ? c.slice(0, -1) : c; };
 
 // ---------- ChoCH strength score (0 to 6) ----------
 // One point for each check a ChoCH passes. All checks use only candles up to the ChoCH candle.
@@ -865,6 +867,13 @@ registerStrategy({
         else text = need ? `ChoCH ${sc}/6` : 'ChoCH';
       }
       segments.push({ from: e.swingIndex, to: e.index, price: e.level, color, text, dashed: e.type === 'BOS', textBelow: e.dir < 0 });
+    }
+    // Live only: show a break the forming candle is making right now, marked "?" until that candle closes
+    // (it disappears again if price comes back before the close).
+    if (cc.length < c.length) {
+      const s2 = detectStructure(c, p.swing, p.breakOn);
+      for (const e of s2.events) if (e.index === c.length - 1)
+        segments.push({ from: e.swingIndex, to: e.index, price: e.level, color: e.dir > 0 ? '--struct-up' : '--down', text: e.type + '?', dashed: true, textBelow: e.dir < 0 });
     }
     const labels = p.swingLabels ? s.swings.map(w => ({ index: w.index, price: w.price, text: w.text, below: !w.high })) : [];
     const last = s.events[s.events.length - 1];
