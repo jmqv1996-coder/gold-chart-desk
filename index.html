@@ -472,7 +472,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 59 (Dec 2, 2026)</span>
+        <span id="appVer">App version 60 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -2510,16 +2510,21 @@ function autoTrade() {
     if (!s || !s.enabled || !r || !r.tradeList) continue;
     const tf = id === 'tlmtf' ? mtfKey(state.tf, s.params.otherTF) : state.tf;
     if (tf !== '1h' && tf !== '4h') continue;          // the strategy was tested on 1h and 4h only
-    for (const t of r.tradeList.opens || []) {
+    // replay: also trades that already ended inside the candles just played (Play can move several candles at once)
+    for (const t of RP.on ? [...(r.tradeList.trades || []), ...(r.tradeList.opens || [])] : (r.tradeList.opens || [])) {
       const sigOpen = id === 'tlmtf' ? t.sigTime : state.candles[t.fill] && state.candles[t.fill].time;
       if (sigOpen == null) continue;
       const closeMs = (sigOpen + tfSec(tf)) * 1000, key = `${tf}:${sigOpen}:${t.dir}`;
-      if (pp.autoDone.includes(key) || closeMs < (pp.autoSince || 0) || now - closeMs > 30 * 60e3) continue;   // fresh signals only
+      if (pp.autoDone.includes(key) || closeMs < (pp.autoSince || 0)) continue;
+      if (!RP.on && now - closeMs > 30 * 60e3) continue;   // live: fresh signals only
+      // Replay: enter at the open of the first candle after the signal, like a bot would, even when Play moves several candles at once
+      let ePx = px, openT = now;
+      if (RP.on) { const nk = state.candles.find(k => k.time * 1000 >= closeMs); if (nk) { ePx = nk.open; openT = nk.time * 1000; } }
       pp.autoDone.push(key); if (pp.autoDone.length > 500) pp.autoDone.shift();
-      const entry = Math.round((t.dir > 0 ? askBid(px).ask : askBid(px).bid) * 100) / 100, sl = Math.round(t.sl * 100) / 100;
+      const entry = Math.round((t.dir > 0 ? askBid(ePx).ask : askBid(ePx).bid) * 100) / 100, sl = Math.round(t.sl * 100) / 100;
       if ((entry - sl) * t.dir <= 0) { savePaper(); paperMsg(`Auto: ${t.dir > 0 ? 'buy' : 'sell'} ${tf} signal skipped, price is already past its stop.`); continue; }
       const lots = lotsFor(entry, sl);
-      pp.positions.push({ id: pp.seq++, dir: t.dir, lots, entry, sl, sl0: sl, tp: null, openTime: now, tf, from: `auto ${tf} trendline`, riskUsd: Math.abs(entry - sl) * lots * OZ,
+      pp.positions.push({ id: pp.seq++, dir: t.dir, lots, entry, sl, sl0: sl, tp: null, openTime: openT, tf, from: `auto ${tf} trendline`, riskUsd: Math.abs(entry - sl) * lots * OZ,
         trail: { from: t.trailFrom, gap: t.trailGap, sig: t.entry, start: closeMs / 1000 } });
       savePaper();
       paperMsg(`Auto: ${t.dir > 0 ? 'bought' : 'sold'} ${lots.toFixed(3)} lot at ${fmt(entry)} (${tf} trendline). Stop ${fmt(sl)}, trailing after ${fmt(t.trailFrom)}.`);
@@ -2544,7 +2549,7 @@ function paperCheck() {
   const px = livePx();
   if (px != null && pp.orders.length) checkOrders(px);
   if (px != null && pp.positions.length) {
-    const lastOpen = state.candles.length ? state.candles[state.candles.length - 1].time : 0;
+    const lastOpen = RP.on ? Infinity : state.candles.length ? state.candles[state.candles.length - 1].time : 0;   // replay: every shown candle has closed
     for (const p of [...pp.positions]) {
       let hit = null;
       if (p.trail) {                      // auto trade: closed candles move the trailing stop, then the live price is checked
