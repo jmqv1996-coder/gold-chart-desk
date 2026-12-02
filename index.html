@@ -469,7 +469,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 57 (Dec 2, 2026)</span>
+        <span id="appVer">App version 58 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -836,6 +836,15 @@ const closedOnly = c => { let rp = false; try { rp = RP.on; } catch (e) {} retur
 //                 (on 4h and 1D charts this always counts, since one candle spans the sessions)
 // Thresholds are my guesses. The backtest table shows which checks actually helped.
 const SCORE_CHECKS = ['strong candle', 'sweep', 'major swing', 'HTF trend', 'FVG', 'session'];
+function choppiness(c, n) {
+  const out = new Array(c.length).fill(null), tr = c.map((k, i) => i ? Math.max(k.high - k.low, Math.abs(k.high - c[i - 1].close), Math.abs(k.low - c[i - 1].close)) : 0);
+  for (let i = n; i < c.length; i++) {
+    let hh = -Infinity, ll = Infinity, s = 0;
+    for (let t = i - n + 1; t <= i; t++) { hh = Math.max(hh, c[t].high); ll = Math.min(ll, c[t].low); s += tr[t]; }
+    if (hh > ll) out[i] = 100 * Math.log10(s / (hh - ll)) / Math.log10(n);
+  }
+  return out;
+}
 function htfTrendLookup(c, tfs, sp, ctx) {
   const key = tfs < 14400 ? '4h' : tfs < 86400 ? '1d' : null;
   if (!key || !c.length) return () => 0;
@@ -1394,8 +1403,8 @@ registerStrategy({
 //   1h+4h together Jul 2025-Nov 2026: 81 trades, 52% won, +100R, worst drop 6R (was 166t +78R, drop 12R).
 registerStrategy({
   id: 'tline', name: 'Auto trendlines', tag: 'Trendline break', enabledByDefault: true, backtest: true,
-  params: { enter: 'break only', rr: 3, trend: true, align: true, strongClose: true, exit: 'trail', trailAtr: 3, trailAfter: 2, showLevels: true, showLines: true, look: 150, away: 1, pad: 0.25 },
-  choices: { enter: ['break only', 'break + bounce', 'bounce only'], rr: ['2', '3', '4'], exit: ['trail', 'fixed TP'] },
+  params: { enter: 'break only', rr: 3, trend: true, align: true, strongClose: true, htfSells: true, chopMax: '55', exit: 'trail', trailAtr: 3, trailAfter: 2, showLevels: true, showLines: true, look: 150, away: 1, pad: 0.25 },
+  choices: { enter: ['break only', 'break + bounce', 'bounce only'], rr: ['2', '3', '4'], exit: ['trail', 'fixed TP'], chopMax: ['50', '55', '60', 'off'] },
   paramLabels: { enter: 'enter on', rr: 'reward (R)', trend: '200 EMA filter', showLines: 'show trendlines', look: 'max line length (candles)', away: 'move away first (ATR)', pad: 'stop buffer (ATR)' },
   compute(c, p, ctx) {
     const sp = ctx.paramsOf('structure'), L = Math.max(1, Math.round(sp.swing || 5));
@@ -1431,6 +1440,17 @@ registerStrategy({
       }
     }
     sigs.sort((x, y) => x.j - y.j);
+    // Choppy-market filters (Dec 2026 tests on real XAU/USD 2020-26):
+    //  htfSells: sell only when the higher timeframe's market structure is down (4h for 1h and lower, daily for 4h)
+    //  chopMax:  skip any trade while the last closed 4h candle's Choppiness Index (14) is above this
+    const tfs = tfSec(ctx.tf);
+    const htfTrend = p.htfSells && tfs < 86400 && ctx.htf ? htfTrendLookup(c, tfs, sp, ctx) : null;
+    const chopAt = (() => {
+      if (!p.chopMax || p.chopMax === 'off' || tfs > 14400 || !ctx.htf) return null;
+      const H = tfs === 14400 ? c : ctx.htf('4h'); if (!H || H.length < 20) return null;
+      const CH = choppiness(H, 14), ht = H.map(k => k.time);
+      return T => { let lo = 0, hi = ht.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (ht[m] <= T - 14400) { r = m; lo = m + 1; } else hi = m - 1; } return r >= 0 ? CH[r] : null; };
+    })();
     const trades = [], opens = [], alerts = [], used = new Set(), f = v => v.toFixed(2), word = d => d > 0 ? 'BUY' : 'SELL';
     for (const g of sigs) {
       if (g.from === 'break' ? !doBreak : !doBounce) continue;
@@ -1440,6 +1460,8 @@ registerStrategy({
       if (p.align && (E[g.j] == null || E50[g.j] == null || (E50[g.j] - E[g.j]) * g.d <= 0)) continue;   // EMA50 on the trade side of EMA200
       const rng = Math.max(k.high - k.low, 1e-9);
       if (p.strongClose && (g.d > 0 ? (k.close - k.low) / rng : (k.high - k.close) / rng) < 0.7) continue; // closes in its top/bottom 30%
+      if (htfTrend && g.d < 0 && htfTrend(k.time + tfs) >= 0) continue;     // sells need the higher timeframe trending down
+      if (chopAt) { const ch = chopAt(k.time); if (ch == null || ch > +p.chopMax) continue; }   // 4h market too choppy
       if (a == null || risk < 0.3 * a || risk > 5 * a) continue;
       used.add(key);
       const t = { dir: g.d, entry, sl: g.sl, tp: entry + g.d * rr * risk, fill: g.j, armed: g.j, from: `TL ${g.from}`, line: g, risk, trailFrom: entry + g.d * (+p.trailAfter || 2) * risk, trailGap: (+p.trailAtr || 3) * a };
@@ -1818,6 +1840,13 @@ function getHTF(key) {
   const live = state.feed && state.feed.kind !== 'sample' && state.htf[key];
   return live ? state.htf[key] : aggregateCandles(state.candles, tfSec(key));
 }
+function tlFilterKeys() {
+  const tl = STRATEGIES.find(s => s.id === 'tline'); if (!tl || !tl.enabled) return [];
+  const p = tl.params, ks = [];
+  if (p.chopMax && p.chopMax !== 'off') ks.push('4h');
+  if (p.htfSells) ks.push('4h', '1d');
+  return [...new Set(ks)].filter(k => tfSec(k) > tfSec(state.tf));
+}
 async function loadHTF(force) {
   if (state.feed && state.feed.kind === 'replay') { replayHTF(); return; }
   if (!state.feed || state.feed.kind === 'sample') return;
@@ -1826,6 +1855,7 @@ async function loadHTF(force) {
   const tm = STRATEGIES.find(s => s.id === 'tlmtf'), tk = tm && tm.enabled && STRATEGIES.find(s => s.id === 'tline').enabled ? mtfKey(state.tf, tm.params.otherTF) : null;
   if (mk && !keys.includes(mk)) keys.push(mk);   // second timeframe for "Your rules" signals (can be lower than the chart)
   if (tk && !keys.includes(tk)) keys.push(tk);   // second timeframe for auto trendline signals
+  for (const k of tlFilterKeys()) if (!keys.includes(k)) keys.push(k);   // 4h / daily for the trendline choppy-market filters
   if (!keys.length || (!force && Date.now() - state.htfAt < ((state.feed && state.feed.htfEveryMs) || 60000) && keys.every(k => state.htf[k]))) return;
   state.htfAt = Date.now();
   for (const k of keys) { try { state.htf[k] = await state.feed.history(k); } catch (e) { console.warn('HTF load failed', e); } }
@@ -2675,6 +2705,7 @@ function replayKeys() {
   const tm = STRATEGIES.find(s => s.id === 'tlmtf'), tk = tm && tm.enabled && STRATEGIES.find(s => s.id === 'tline').enabled ? mtfKey(state.tf, tm.params.otherTF) : null;
   if (mk && !keys.includes(mk)) keys.push(mk);
   if (tk && !keys.includes(tk)) keys.push(tk);
+  for (const k of tlFilterKeys()) if (!keys.includes(k)) keys.push(k);
   return keys;
 }
 // Other-timeframe candles, cut at the replay time (a candle that hasn't closed yet is dropped by the strategy itself).
@@ -3078,6 +3109,8 @@ const TL_ROWS = [
   ['tl', 'trend', 'Trend filter', 'Buy only above the 200 EMA, sell only below it.'],
   ['tl', 'align', 'Trend aligned', 'Also needs the 50 EMA above the 200 EMA for buys (below for sells).'],
   ['tl', 'strongClose', 'Strong close', 'The break candle must close in its top 30% (buy) or bottom 30% (sell).'],
+  ['tl', 'htfSells', 'Sells need higher-TF downtrend', 'Sell only when the 4h market structure is down (daily for 4h trades). Blocks the counter-trend sells that lost most.'],
+  ['tl', 'chopMax', 'Skip choppy 4h', 'No trades while the 4h Choppiness Index (14) is above this. 55 tested best: every year 2020-26 positive, smaller drops.'],
   ['tlm', 'otherTF', 'Also signal from', 'Adds the other timeframe\'s trendline Buy/Sell arrows and alerts (4h chart: 1h, other charts: 4h).'],
   ['tl', 'showLevels', 'Show entry, SL and target', 'Writes the exact Buy/Sell price, stop loss and target on the chart (red box = risk, white box = target).'],
   ['tl', 'showLines', 'Show trendlines', 'Gold = live lines now. Grey = lines that gave a past trade.'],
