@@ -452,7 +452,7 @@ button.cday:disabled { cursor: default; }
       <div class="foot" data-bpane="help" hidden>
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
-        <span id="appVer">App version 54 (Dec 2, 2026)</span>
+        <span id="appVer">App version 55 (Dec 2, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1458,7 +1458,17 @@ registerStrategy({
         const open = t.exit == null, to = open ? n - 1 + 10 : t.exit, tgt = trailing ? t.trailFrom : t.tp, up = t.dir > 0;
         boxes.push({ from: t.fill, to, top: Math.max(t.entry, t.sl), bottom: Math.min(t.entry, t.sl), color: '--down' });
         boxes.push({ from: t.fill, to, top: Math.max(t.entry, tgt), bottom: Math.min(t.entry, tgt), color: '--struct-up' });
-        if (!open) labels.push({ index: t.exit, price: trailing ? t.stopNow : t.result > 0 ? t.tp : t.sl, text: `${t.result > 0 ? '+' : ''}${t.result}R`, color: t.result > 0 ? '--struct-up' : '--down', below: t.result > 0 ? !up : up });
+        if (!open) {
+          const xp = trailing ? t.stopNow : t.result > 0 ? t.tp : t.sl;
+          labels.push({ index: t.exit, price: t.entry, align: 'left', color: '--fg', text: `Entry ${f(t.entry)}` });
+          const slHit = Math.abs(xp - t.sl) < 1e-6;
+          labels.push({ index: t.exit, price: t.sl, align: 'left', color: '--down', text: `SL ${f(t.sl)}${slHit ? ' · hit -1R' : ''}` });
+          const outTxt = `Out ${f(xp)} ${t.result > 0 ? '+' : ''}${t.result}R`, near = trailing && Math.abs(xp - tgt) < t.risk * 0.6;
+          labels.push({ index: t.exit, price: tgt, align: 'left', color: '--struct-up', text: (trailing ? `TP +${p.trailAfter || 2}R ${f(tgt)} → trail` : `TP ${f(tgt)}`) + (near ? ` · ${outTxt}` : '') });
+          if (near || slHit) {}
+          else if (trailing) labels.push({ index: t.exit, price: xp, align: 'left', color: t.result > 0 ? '--gold' : '--down', text: outTxt });
+          else labels.push({ index: t.exit, price: xp, text: `${t.result > 0 ? '+' : ''}${t.result}R`, color: t.result > 0 ? '--struct-up' : '--down', below: t.result > 0 ? !up : up });
+        }
         if (!withText.has(t)) continue;
         segments.push({ from: t.fill, to, price: t.entry, color: '--fg', text: `${up ? 'Buy' : 'Sell'} ${f(t.entry)}`, textBelow: !up });
         segments.push({ from: t.fill, to, price: t.sl, color: '--down', dashed: true, text: `SL ${f(t.sl)}`, textBelow: up });
@@ -1846,6 +1856,11 @@ function drawOverlay() {
     const xx = x(lb.index), yy = y(lb.price);
     if (xx == null || yy == null) continue;
     g.fillStyle = css(lb.color || '--muted') || lb.color;
+    if (lb.align === 'left') {   // price tag at the right edge of a trade box
+      g.textAlign = 'left'; g.textBaseline = 'middle'; const tw = g.measureText(lb.text).width;
+      g.globalAlpha = .85; const fg = g.fillStyle; g.fillStyle = css('--panel'); g.fillRect(xx + 3, yy - 7, tw + 6, 14); g.globalAlpha = 1; g.fillStyle = fg;
+      g.fillText(lb.text, xx + 6, yy); g.textAlign = 'center'; continue;
+    }
     g.textBaseline = lb.below ? 'top' : 'bottom';
     g.fillText(lb.text, xx, yy + (lb.below ? barGap : -barGap));
   }
