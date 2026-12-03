@@ -472,7 +472,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 63 (Dec 2, 2026)</span>
+        <span id="appVer">App version 64 (Dec 3, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -488,7 +488,7 @@ button.cday:disabled { cursor: default; }
       </div>
       <div id="pTrade">
         <div class="pwarn" id="pNotLive" hidden>Prices here are a saved snapshot, so orders are switched off. Paper trading needs live prices: open the downloaded Gold Chart Desk file in Chrome or Edge. Or tap Replay at the top to practise on past candles.</div>
-        <label class="pauto"><input type="checkbox" id="pAuto"><span><b>Auto-trade signals</b><small id="pAutoNote">Opens and manages a paper trade on every new 1h/4h trendline Buy/Sell signal by itself: rule stop, risk % below, trailing stop after +2R. Works while the app is open.</small></span></label>
+        <label class="pauto"><input type="checkbox" id="pAuto"><span><b>Auto-trade signals</b><small id="pAutoNote">Opens and manages a paper trade on every new signal by itself: 1h/4h trendlines (trailing stop after +2R) and 4h ChoCH + 1st BOS (1:4 TP, skipped if a same-direction trendline trade is open). Rule stop, risk % below. Works while the app is open.</small></span></label>
         <div class="pticket">
           <button type="button" class="pside" id="pBuy">Buy</button>
           <button type="button" class="pside" id="pSell">Sell</button>
@@ -850,6 +850,12 @@ function choppiness(c, n) {
   }
   return out;
 }
+function chop4hLookup(c, tfs, ctx, chopMax) {   // Choppiness Index (14) of the last 4h candle closed before time T
+  if (!chopMax || chopMax === 'off' || tfs > 14400 || !ctx.htf) return null;
+  const H = tfs === 14400 ? c : ctx.htf('4h'); if (!H || H.length < 20) return null;
+  const CH = choppiness(H, 14), ht = H.map(k => k.time);
+  return T => { let lo = 0, hi = ht.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (ht[m] <= T - 14400) { r = m; lo = m + 1; } else hi = m - 1; } return r >= 0 ? CH[r] : null; };
+}
 function htfTrendLookup(c, tfs, sp, ctx) {
   const key = tfs < 14400 ? '4h' : tfs < 86400 ? '1d' : null;
   if (!key || !c.length) return () => 0;
@@ -934,9 +940,9 @@ registerStrategy({
 //  - Open trades run until stop or target; a break the other way cancels unfilled retest orders only.
 //  - If one candle touches both stop and target, it counts as a loss.
 registerStrategy({
-  id: 'setup', name: 'Your rules', tag: 'ChoCH + 1st BOS', enabledByDefault: false, // Buy/Sell arrows off by default (John 2026-12-02); switch on in Strategies backtest: true,
-  params: { trigger: 'ChoCH + 1st BOS', trend: 'with EMA 200', emaGap: '1 ATR', showLevels: false, entry: 'break close', stop: 'swing', minScore: 'off', bosStop: 'same', confirm: 'auto: 4h strong close, 1h volume', rr: 4, wait: 20 }, // rr 4: John's choice 2026-11-30 (4h: 47t 49% +68R vs 1:3 48t 52% +52R)
-  choices: { trend: ['with EMA 200', 'off'], emaGap: ['1 ATR', '1.5 ATR', 'off'], trigger: ['ChoCH + 1st BOS', 'ChoCH only', '1st BOS only', '2nd BOS only', 'ChoCH + 2nd BOS'], entry: ['break close', 'retest'], stop: ['swing', 'order block', 'swing, max 1.5 ATR', '50% of move'], minScore: ['off', '1', '2', '3', '4', '5', '6'], bosStop: ['same', 'swing', 'swing on 1h and up'], confirm: ['off', 'auto: 4h strong close, 1h volume', 'strong close', 'volume 1.5x avg'] },
+  id: 'setup', name: 'Your rules', tag: 'ChoCH + 1st BOS', enabledByDefault: true, // back on 2026-12-03 (John chose combined option A: 4h only, new filters) // Buy/Sell arrows off by default (John 2026-12-02); switch on in Strategies backtest: true,
+  params: { trigger: 'ChoCH + 1st BOS', tfOnly: '4h only', trend: 'off', emaGap: 'off', htfSells: true, chopMax: '55', showLevels: false, entry: 'break close', stop: 'swing', minScore: 'off', bosStop: 'same', confirm: 'off', rr: 4, wait: 20 }, // 2026-12-03 option A: 4h only, sells need daily structure down, skip choppy 4h, no EMA/zone/strong close. Real XAU 2020-26 with trendlines: 295t 44% +270R dd 8.8R // rr 4: John's choice 2026-11-30 (4h: 47t 49% +68R vs 1:3 48t 52% +52R)
+  choices: { tfOnly: ['4h only', 'any timeframe'], chopMax: ['50', '55', '60', 'off'], trend: ['with EMA 200', 'off'], emaGap: ['1 ATR', '1.5 ATR', 'off'], trigger: ['ChoCH + 1st BOS', 'ChoCH only', '1st BOS only', '2nd BOS only', 'ChoCH + 2nd BOS'], entry: ['break close', 'retest'], stop: ['swing', 'order block', 'swing, max 1.5 ATR', '50% of move'], minScore: ['off', '1', '2', '3', '4', '5', '6'], bosStop: ['same', 'swing', 'swing on 1h and up'], confirm: ['off', 'auto: 4h strong close, 1h volume', 'strong close', 'volume 1.5x avg'] },
   paramLabels: { trigger: 'enter on', trend: 'trend filter', emaGap: 'no-trade zone around EMA', showLevels: 'show TP/SL on chart', entry: 'entry', stop: 'stop loss', minScore: 'min ChoCH score', bosStop: '1st BOS stop', confirm: 'buyers/sellers step in', rr: 'reward (R)', wait: 'retest wait' },
   compute(c, p, ctx) {
     const sp = ctx.paramsOf('structure');
@@ -947,6 +953,8 @@ registerStrategy({
     // 4h real prices: 76 trades 43% +56R without it, 48 trades 52% +52R with it (removed 20 losers, 8 winners).
     const emaOn = p.trend === 'with EMA 200', E200 = emaOn ? ema(c.map(x => x.close), 200) : null;
     const gap = p.emaGap === '1.5 ATR' ? 1.5 : p.emaGap === '1 ATR' ? 1 : 0;
+    if (p.tfOnly === '4h only' && ctx.tf !== '4h') return { markers: [], summary: 'ChoCH + 1st BOS trades the 4h chart only (4h signals show on other charts as "4h" arrows)', stats: tradeStats([], rr), tradeList: { trades: [], opens: [], pendings: [] } };
+    const tfsS = tfSec(ctx.tf), htfTrendS = p.htfSells && tfsS < 86400 && ctx.htf ? htfTrendLookup(c, tfsS, sp, ctx) : null, chopAtS = chop4hLookup(c, tfsS, ctx, p.chopMax);
     const byIndex = new Map(); s.events.forEach((e, k) => byIndex.set(e.index, { ...e, prev: s.events[k - 1], prev2: s.events[k - 2] }));
     const scorer = makeChochScorer(closed, s, sp, ctx, tfSec(ctx.tf)), minScore = p.minScore === 'off' ? 0 : +p.minScore;
     const trades = [], alerts = [];
@@ -1009,6 +1017,9 @@ registerStrategy({
           if (pos < 0.7) continue;
         }
       }
+      // Choppy-market filters (2026-12-03, same as the trendline strategy): sells need the higher timeframe's structure down; skip a choppy 4h
+      if (htfTrendS && e.dir < 0 && htfTrendS(k.time + tfsS) >= 0) continue;
+      if (chopAtS) { const ch = chopAtS(k.time); if (ch == null || ch > +p.chopMax) continue; }
       const choch = isChoch ? e : isFirstBos ? e.prev : e.prev2;
       const sc = scorer(choch); // a BOS inherits the score of the ChoCH it confirms
       if (sc.score < minScore) continue;
@@ -1450,12 +1461,7 @@ registerStrategy({
     //  chopMax:  skip any trade while the last closed 4h candle's Choppiness Index (14) is above this
     const tfs = tfSec(ctx.tf);
     const htfTrend = p.htfSells && tfs < 86400 && ctx.htf ? htfTrendLookup(c, tfs, sp, ctx) : null;
-    const chopAt = (() => {
-      if (!p.chopMax || p.chopMax === 'off' || tfs > 14400 || !ctx.htf) return null;
-      const H = tfs === 14400 ? c : ctx.htf('4h'); if (!H || H.length < 20) return null;
-      const CH = choppiness(H, 14), ht = H.map(k => k.time);
-      return T => { let lo = 0, hi = ht.length - 1, r = -1; while (lo <= hi) { const m = (lo + hi) >> 1; if (ht[m] <= T - 14400) { r = m; lo = m + 1; } else hi = m - 1; } return r >= 0 ? CH[r] : null; };
-    })();
+    const chopAt = chop4hLookup(c, tfs, ctx, p.chopMax);
     const trades = [], opens = [], alerts = [], used = new Set(), f = v => v.toFixed(2), word = d => d > 0 ? 'BUY' : 'SELL';
     for (const g of sigs) {
       if (g.from === 'break' ? !doBreak : !doBounce) continue;
@@ -1630,13 +1636,13 @@ registerStrategy({
 // Backtest May-Nov 2026 (1:4, EMA 200, 1 ATR zone): 4h alone 19 trades +26R; 4h + 1h together 97 trades, 38% won, +88R.
 const mtfKey = (tf, v) => v === 'off' ? null : v === 'auto' ? (tf === '4h' ? '1h' : '4h') : (v === tf ? null : v);
 registerStrategy({
-  id: 'mtf', name: 'Your rules', tag: 'other timeframe', enabledByDefault: false,
+  id: 'mtf', name: 'Your rules', tag: 'other timeframe', enabledByDefault: true,
   params: { otherTF: 'auto' },
   choices: { otherTF: ['auto', '1h', '4h', 'off'] },
   paramLabels: { otherTF: 'also show signals from' },
   compute(c, p, ctx) {
     const key = mtfKey(ctx.tf, p.otherTF), base = STRATEGIES.find(s => s.id === 'setup');
-    if (!key || !base) return { markers: [], summary: 'Off' };
+    if (!key || !base || !base.enabled) return { markers: [], summary: 'Off' };
     const H = state.htf[key];
     if (!H || !H.length) return { markers: [], summary: state.feed && state.feed.kind === 'sample' ? 'Needs real prices' : `Loading ${key} signals…` };
     const r = base.compute(H, base.params, { ...ctx, tf: key }), ks = tfSec(key);
@@ -1846,10 +1852,13 @@ function getHTF(key) {
   return live ? state.htf[key] : aggregateCandles(state.candles, tfSec(key));
 }
 function tlFilterKeys() {
-  const tl = STRATEGIES.find(s => s.id === 'tline'); if (!tl || !tl.enabled) return [];
-  const p = tl.params, ks = [];
-  if (p.chopMax && p.chopMax !== 'off') ks.push('4h');
-  if (p.htfSells) ks.push('4h', '1d');
+  const ks = [];
+  for (const id of ['tline', 'setup']) {
+    const st = STRATEGIES.find(s => s.id === id); if (!st || !st.enabled) continue;
+    const p = st.params;
+    if (p.chopMax && p.chopMax !== 'off') ks.push('4h');
+    if (p.htfSells) ks.push('4h', '1d');
+  }
   return [...new Set(ks)].filter(k => tfSec(k) > tfSec(state.tf));
 }
 async function loadHTF(force) {
@@ -2506,25 +2515,37 @@ function autoTrade() {
   const px = livePx(); if (!pp.auto || px == null) return;
   if (!Array.isArray(pp.autoDone)) pp.autoDone = [];
   const now = nowMs();
-  for (const id of ['tline', 'tlmtf']) {
+  // trendlines first, then 4h ChoCH + 1st BOS (option A, John 2026-12-03)
+  for (const id of ['tline', 'tlmtf', 'setup', 'mtf']) {
     const s = STRATEGIES.find(x => x.id === id), r = state.results[id];
     if (!s || !s.enabled || !r || !r.tradeList) continue;
-    const tf = id === 'tlmtf' ? mtfKey(state.tf, s.params.otherTF) : state.tf;
+    const other = id === 'tlmtf' || id === 'mtf', isCh = id === 'setup' || id === 'mtf';
+    if (id === 'mtf' && !STRATEGIES.find(x => x.id === 'setup').enabled) continue;
+    const tf = other ? mtfKey(state.tf, s.params.otherTF) : state.tf;
     if (tf !== '1h' && tf !== '4h') continue;          // the strategy was tested on 1h and 4h only
     // replay: also trades that already ended inside the candles just played (Play can move several candles at once)
     for (const t of RP.on ? [...(r.tradeList.trades || []), ...(r.tradeList.opens || [])] : (r.tradeList.opens || [])) {
-      const sigOpen = id === 'tlmtf' ? t.sigTime : state.candles[t.fill] && state.candles[t.fill].time;
+      const sigOpen = other ? t.sigTime : state.candles[t.fill] && state.candles[t.fill].time;
       if (sigOpen == null) continue;
       const closeMs = (sigOpen + tfSec(tf)) * 1000, key = `${tf}:${sigOpen}:${t.dir}`;
       if (pp.autoDone.includes(key) || closeMs < (pp.autoSince || 0)) continue;
       if (!RP.on && now - closeMs > 30 * 60e3) continue;   // live: fresh signals only
       // Replay: enter at the open of the first candle after the signal, like a bot would, even when Play moves several candles at once
       let ePx = px, openT = now;
-      if (RP.on) { const nk = state.candles.find(k => k.time * 1000 >= closeMs); if (nk) { ePx = nk.open; openT = nk.time * 1000; } }
+      if (RP.on) { const nk = state.candles.find(k => k.time * 1000 >= closeMs); if (nk) { ePx = nk.open; openT = nk.time * 1000 - 1; } }   // -1 ms: that candle's high/low count for the stop and target
       pp.autoDone.push(key); if (pp.autoDone.length > 500) pp.autoDone.shift();
+      // ChoCH trade skipped when a trendline trade in the same direction is already open (no double risk on one move)
+      if (isCh && pp.positions.some(x => x.dir === t.dir && x.trail && x.openTime <= openT)) { savePaper(); paperMsg(`Auto: ${tf} ChoCH ${t.dir > 0 ? 'buy' : 'sell'} skipped, a trendline ${t.dir > 0 ? 'buy' : 'sell'} is already open.`); continue; }
       const entry = Math.round((t.dir > 0 ? askBid(ePx).ask : askBid(ePx).bid) * 100) / 100, sl = Math.round(t.sl * 100) / 100;
       if ((entry - sl) * t.dir <= 0) { savePaper(); paperMsg(`Auto: ${t.dir > 0 ? 'buy' : 'sell'} ${tf} signal skipped, price is already past its stop.`); continue; }
       const lots = lotsFor(entry, sl);
+      if (isCh) {   // fixed 1:4 target from the strategy's own entry and stop
+        const tp = Math.round(t.tp * 100) / 100;
+        if ((tp - entry) * t.dir <= 0) { savePaper(); continue; }
+        pp.positions.push({ id: pp.seq++, dir: t.dir, lots, entry, sl, sl0: sl, tp, openTime: openT, tf, from: `auto ${tf} ${String(t.from || 'ChoCH').replace(/^\d+[hm] /, '')}`, riskUsd: Math.abs(entry - sl) * lots * OZ });
+        savePaper(); paperMsg(`Auto: ${t.dir > 0 ? 'bought' : 'sold'} ${lots.toFixed(3)} lot at ${fmt(entry)} (${tf} ChoCH/BOS). Stop ${fmt(sl)}, TP ${fmt(tp)}.`);
+        continue;
+      }
       pp.positions.push({ id: pp.seq++, dir: t.dir, lots, entry, sl, sl0: sl, tp: null, openTime: openT, tf, from: `auto ${tf} trendline`, riskUsd: Math.abs(entry - sl) * lots * OZ,
         trail: { from: t.trailFrom, gap: t.trailGap, sig: t.entry, start: closeMs / 1000 } });
       savePaper();
@@ -3221,7 +3242,10 @@ const SX_GROUPS = [
     ['setup', 'wait', 'Retest wait', 'Candles to wait for the retest before cancelling.', s => s.params.entry === 'retest'],
   ] },
   { title: 'Filters', rows: [
-    ['setup', 'trend', 'Trend filter', 'Buy only above the 200 EMA, sell only below it.'],
+    ['setup', 'tfOnly', 'Timeframe', '4h only (tested best): 1h ChoCH caused most long losing runs. 4h signals still show on the 1h chart.'],
+    ['setup', 'htfSells', 'Sells need daily downtrend', 'Sell only when the daily market structure is down (4h for lower charts).'],
+    ['setup', 'chopMax', 'Skip choppy 4h', 'No trades while the 4h Choppiness Index (14) is above this.'],
+    ['setup', 'trend', 'Trend filter', 'Buy only above the 200 EMA, sell only below it. Off in the combined plan (the two filters above do this job).'],
     ['setup', 'emaGap', 'No-trade zone', 'Skip breaks this close to the 200 EMA (the dashed lines).'],
     ['setup', 'confirm', 'Buyers/sellers step in', '4h: break candle closes in its top or bottom 30%. 1h: volume at least 1.5x the 20-candle average (skipped when the price feed has no volume).'],
     ['setup', 'minScore', 'Min ChoCH score', 'Optional quality score out of 6. Off is your current rule.'],
@@ -3377,7 +3401,7 @@ document.getElementById('exportHist')?.addEventListener('click', async () => {
 // Auto-trade switch (paper trading)
 document.getElementById('pAuto')?.addEventListener('change', e => {
   pp.auto = e.target.checked; if (pp.auto) pp.autoSince = nowMs(); savePaper();
-  paperMsg(pp.auto ? `Auto-trade on: every new 1h/4h trendline signal is traded at ${pp.riskPct}% risk. Keep the app open.` : 'Auto-trade off. Open auto trades keep their trailing stop.');
+  paperMsg(pp.auto ? `Auto-trade on: every new trendline and 4h ChoCH signal is traded at ${pp.riskPct}% risk. Keep the app open.` : 'Auto-trade off. Open auto trades keep their trailing stop.');
 });
 </script>
 </body></html>
