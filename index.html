@@ -398,6 +398,7 @@ button.cday:disabled { cursor: default; }
     <span class="tsep"></span>
     <button type="button" class="tbtn" id="stratBtn" aria-expanded="false" title="Strategies and settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15l4-5 3 3 4-6 3 4"/><path d="M3 3v14h14"/></svg><span>Strategies</span></button>
     <button type="button" class="tbtn" id="replayBtn" aria-pressed="false" title="Bar replay"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4v5h5"/><path d="M4.6 12.5A6 6 0 104.8 7"/></svg><span>Replay</span></button>
+    <button type="button" class="tbtn" id="sessBtn" aria-pressed="false" title="Highlight the Asian, London and New York sessions with each session's high and low (also in replay)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="4" height="12"/><rect x="8" y="4" width="4" height="12"/><rect x="13" y="4" width="4" height="12"/></svg><span>Sessions</span></button>
     <button type="button" class="tbtn" id="alertBtn" aria-pressed="false" title="Buy/sell alerts"><span>Alerts off</span></button>
     <button type="button" class="tbtn newspill" id="newsPill" hidden title="Next high-impact USD news"></button>
     <span class="tspace"></span>
@@ -472,7 +473,7 @@ button.cday:disabled { cursor: default; }
         <span>Scroll or pinch to zoom, drag to pan, drag the price axis to stretch. Drawing tools are on the left of the chart (above it on a phone); drawings are saved in this browser and show on every timeframe. Scroll left to load older candles. Times are in your local time zone. Tap the price-source pill to switch between real XAU/USD and PAXG.</span>
         <span class="disclaimer">Signals are rule-based and for study only. Not financial advice.</span>
         <span><button type="button" id="exportHist" class="btn">Export saved 1h/4h history</button> <small id="exportMsg"></small></span>
-        <span id="appVer">App version 65 (Dec 3, 2026)</span>
+        <span id="appVer">App version 66 (Dec 19, 2026)</span>
         <span>Charts by <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener">TradingView Lightweight Charts</a></span>
       </div>
     </div>
@@ -1880,6 +1881,52 @@ async function loadHTF(force) {
 
 /* ---------- overlay: segments and text labels drawn on a canvas above the chart ---------- */
 let overlayDirty = true, lastKey = '';
+// ---- Trading sessions (John 2026-12-19): shaded Asian / London / New York hours, with each session's high and low.
+// Times are each market's own local office hours, so summer time is handled: Asia = Tokyo 09:00-18:00 (Manila 8 AM-5 PM),
+// London 08:00-17:00 London time, New York 08:00-17:00 New York time. Works in replay too (it draws on whatever candles are shown).
+const SESS = {
+  on: (() => { try { return localStorage.getItem('gold-sessions') === '1'; } catch (e) { return false; } })(),
+  list: [
+    { id: 'asia', name: 'Asia', tz: 'Asia/Tokyo', from: 9, to: 18, color: '#5b8def' },
+    { id: 'lon', name: 'London', tz: 'Europe/London', from: 8, to: 17, color: '#a77bf3' },
+    { id: 'ny', name: 'New York', tz: 'America/New_York', from: 8, to: 17, color: '#f0a04b' },
+  ],
+  fmt: {}, offs: {},
+};
+function sessOffsetMin(ms, tz) {   // minutes the zone is ahead of UTC at that moment
+  const k = tz + ':' + Math.floor(ms / 3600e3); if (SESS.offs[k] != null) return SESS.offs[k];
+  const f = SESS.fmt[tz] || (SESS.fmt[tz] = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }));
+  const o = {}; for (const p of f.formatToParts(new Date(ms))) o[p.type] = p.value;
+  return (SESS.offs[k] = (Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour % 24, +o.minute) - Math.floor(ms / 60000) * 60000) / 60000);
+}
+function drawSessions(g, c, lo, hi, x, y, paneH) {
+  const sec = tfSec(state.tf); if (!SESS.on || !c.length || sec >= 86400) return;
+  const i0 = Math.max(0, Math.floor(lo)), i1 = Math.min(c.length - 1, Math.ceil(hi)); if (i1 < i0) return;
+  const find = T => { let a = 0, b = c.length - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (c[m].time <= T) { r = m; a = m + 1; } else b = m - 1; } return r; };
+  const xAt = T => { const i = find(T); if (i < 0) return x(0); const f = Math.min(1, (T - c[i].time) / sec), xa = x(i), xb = x(i + 1); return xa == null || xb == null ? null : xa + f * (xb - xa); };
+  const d0 = Math.floor(c[i0].time / 86400) - 1, d1 = Math.floor(c[i1].time / 86400) + 1;
+  g.save(); g.textAlign = 'left'; g.textBaseline = 'top';
+  for (let day = d0; day <= d1; day++) for (const s of SESS.list) {
+    const noon = (day * 86400 + 12 * 3600) * 1000, off = sessOffsetMin(noon, s.tz) * 60;
+    const S = day * 86400 + s.from * 3600 - off, E = day * 86400 + s.to * 3600 - off;
+    const a = find(S - 1) + 1, b = find(E - 1);           // candles that open inside the session
+    if (a < 0 || b < a || b < i0 - 2 || a > i1 + 2) continue;
+    const x1 = xAt(S), x2 = xAt(Math.min(E, c[c.length - 1].time + sec)); if (x1 == null || x2 == null || x2 <= x1) continue;
+    g.globalAlpha = 0.09; g.fillStyle = s.color; g.fillRect(x1, 0, x2 - x1, paneH);
+    let H = -Infinity, L = Infinity; for (let i = a; i <= b; i++) { H = Math.max(H, c[i].high); L = Math.min(L, c[i].low); }
+    g.globalAlpha = 0.75; g.strokeStyle = s.color; g.lineWidth = 1; g.setLineDash([3, 3]);
+    for (const v of [H, L]) { const yy = y(v); if (yy == null) continue; g.beginPath(); g.moveTo(x1, Math.round(yy) + .5); g.lineTo(x2, Math.round(yy) + .5); g.stroke(); }
+    g.setLineDash([]);
+    if (x2 - x1 > 34) { g.globalAlpha = 0.9; g.fillStyle = s.color; g.fillText(s.name, x1 + 3, s.id === 'asia' ? 22 : s.id === 'lon' ? 34 : 46); }
+  }
+  g.restore(); g.globalAlpha = 1;
+}
+function setSessions(on) {
+  SESS.on = on; try { localStorage.setItem('gold-sessions', on ? '1' : '0'); } catch (e) {}
+  const b = $('sessBtn'); if (b) { b.setAttribute('aria-pressed', on); b.querySelector('span').textContent = on ? 'Sessions on' : 'Sessions'; }
+  overlayDirty = true; drawOverlay();
+}
+
 function drawOverlay() {
   const cv = $('overlay'), box = $('chart'), dpr = window.devicePixelRatio || 1;
   const w = box.clientWidth, h = box.clientHeight;
@@ -1896,7 +1943,9 @@ function drawOverlay() {
   g.save(); g.beginPath(); g.rect(0, 0, paneW, paneH); g.clip();
   const x = i => ts.logicalToCoordinate(i), y = v => candleSeries.priceToCoordinate(v);
   const lo = range.from - 2, hi = range.to + 2;
-  g.font = '500 10px "IBM Plex Mono", ui-monospace, monospace'; g.textAlign = 'center';
+  g.font = '500 10px "IBM Plex Mono", ui-monospace, monospace';
+  drawSessions(g, state.candles, lo, hi, x, y, paneH);
+  g.textAlign = 'center';
   for (const bx of d.boxes) {
     if (bx.to < lo || bx.from > hi) continue;
     const x1 = x(bx.from), x2 = x(bx.to), y1 = y(bx.top), y2 = y(bx.bottom);
@@ -3382,6 +3431,7 @@ function toggleFull() {
   try { if (on) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl); } catch (e) {}
 }
 $('fsBtn').onclick = toggleFull;
+$('sessBtn').onclick = () => setSessions(!SESS.on); setSessions(SESS.on);
 document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; $('fsBtn').setAttribute('aria-pressed', on); $('fsBtn').title = on ? 'Exit full screen (Esc)' : 'Full screen (F)'; });
 document.addEventListener('keydown', e => { if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.closest && e.target.closest('input, select, textarea'))) toggleFull(); });
 $('themeBtn').onclick = () => { const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('gold-theme', t); } catch (e) {} };
